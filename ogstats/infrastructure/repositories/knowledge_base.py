@@ -1,7 +1,7 @@
 """Statistical Knowledge Repository with real squads, player metrics, absences, and referees."""
 
 import hashlib
-from typing import Dict, List, Any, Tuple
+from typing import Dict, List, Any, Tuple, Optional
 from ogstats.domain.entities import (
     PlayerProfile,
     TeamTacticalProfile,
