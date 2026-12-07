@@ -1,0 +1,19 @@
+{
+  "name": "OGSTATS — Inteligencia Cuantitativa",
+  "short_name": "OGSTATS",
+  "description": "Pronósticos cuantitativos de Fútbol y NBA con Elo, Poisson, Córners, Tarjetas, Bajas WAR y Seguimiento en Vivo.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F4F6F8",
+  "theme_color": "#0F766E",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

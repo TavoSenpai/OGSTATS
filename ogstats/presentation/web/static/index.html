@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="es" class="">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var _s = localStorage.getItem("color-scheme");
+      if (_s === "light" || _s === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = _s;
+      }
+    } catch (e) {}
+  </script>
+  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#08090A" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="OGSTATS">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon.svg">
+  <title>OGSTATS — Fútbol y NBA</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            zinc: {
+              50: 'var(--tw-zinc-50)',
+              100: 'var(--tw-zinc-100)',
+              200: 'var(--tw-zinc-200)',
+              300: 'var(--tw-zinc-300)',
+              400: 'var(--tw-zinc-400)',
+              500: 'var(--tw-zinc-500)',
+              600: 'var(--tw-zinc-600)',
+              700: 'var(--tw-zinc-700)',
+              800: 'var(--tw-zinc-800)',
+              900: 'var(--tw-zinc-900)',
+              950: 'var(--tw-zinc-950)',
+            },
+            emerald: {
+              200: 'var(--tw-emerald-200)',
+              300: 'var(--tw-emerald-300)',
+              400: 'var(--tw-emerald-400)',
+              500: 'var(--tw-emerald-500)',
+            },
+            rose: {
+              300: 'var(--tw-rose-300)',
+              400: 'var(--tw-rose-400)',
+              500: 'var(--tw-rose-500)',
+            },
+            amber: {
+              300: 'var(--tw-amber-300)',
+              400: 'var(--tw-amber-400)',
+              500: 'var(--tw-amber-500)',
+            },
+          },
+          fontFamily: {
+            sans: ['var(--font-sans)', 'Inter', 'system-ui', 'sans-serif'],
+            display: ['var(--font-sans)', 'Inter', 'system-ui', 'sans-serif'],
+            mono: ['var(--font-mono)', 'JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="stylesheet" href="/static/styles.css?v=4.2">
+</head>
+<body class="font-sans selection:bg-[#FF6363]/25 selection:text-white">
+
+  <!-- Fixed Compact Top Navbar (Raycast Command Shell) -->
+  <header class="app-topbar">
+    <div class="app-topbar-inner">
+      <button type="button" id="brand-home-btn" class="flex items-center gap-2 min-w-0 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6363] rounded-lg shrink-0">
+        <div class="app-brand-mark w-7 h-7 flex items-center justify-center font-extrabold text-xs tracking-tight shrink-0">
+          OG
+        </div>
+        <div class="min-w-0 flex items-center gap-1.5">
+          <span class="font-bold text-sm sm:text-base tracking-tight text-zinc-100">OGSTATS</span>
+          <span class="hidden 2xl:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider bg-zinc-900 text-zinc-400 border border-zinc-800">Fútbol &amp; NBA</span>
+        </div>
+      </button>
+
+      <nav aria-label="Vistas principales del sistema" class="topbar-nav hidden md:flex">
+        <span id="topbar-active-pill" class="topbar-active-pill" aria-hidden="true"></span>
+        <button type="button" data-tab="welcome" class="nav-tab-btn is-active">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6h-5v6H4a1 1 0 01-1-1v-9.5z"/>
+          </svg>
+          <span>Inicio</span>
+          <kbd>1</kbd>
+        </button>
+        <button type="button" data-tab="matches" class="nav-tab-btn">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="9"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 7l3 2.2-1.1 3.6h-3.8L9 9.2 12 7z"/>
+          </svg>
+          <span>Partidos</span>
+          <kbd>2</kbd>
+        </button>
+        <button type="button" data-tab="players" class="nav-tab-btn">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16 11a4 4 0 10-8 0 4 4 0 008 0zm-11 9a7 7 0 0114 0"/>
+          </svg>
+          <span>Jugadores</span>
+          <kbd>3</kbd>
+        </button>
+        <button type="button" data-tab="nba" class="nav-tab-btn">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="9"/>
+            <path stroke-linecap="round" d="M3.6 9.5c4.5 1.8 12.3 1.8 16.8 0M3.6 14.5c4.5-1.8 12.3-1.8 16.8 0M12 3v18"/>
+          </svg>
+          <span>NBA</span>
+          <kbd>4</kbd>
+        </button>
+        <button type="button" data-tab="reports" class="nav-tab-btn">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 15V9m5 6V5m5 10v-4"/>
+          </svg>
+          <span>Reportes</span>
+          <kbd>5</kbd>
+        </button>
+        <button type="button" data-tab="simulator" class="nav-tab-btn">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M4 17h16"/>
+            <circle cx="9" cy="7" r="2"/>
+            <circle cx="15" cy="17" r="2"/>
+          </svg>
+          <span>Simulador</span>
+          <kbd>6</kbd>
+        </button>
+        <button type="button" data-tab="standings" class="nav-tab-btn">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
+          </svg>
+          <span>Clasificación</span>
+          <kbd>7</kbd>
+        </button>
+      </nav>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" id="btn-command-trigger" class="spotlight-trigger" title="Abrir paleta de comandos (Ctrl K)" aria-label="Abrir paleta de comandos">
+          <svg aria-hidden="true" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"/>
+          </svg>
+          <span class="spotlight-trigger-text hidden 2xl:inline">Ir a vista…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <button type="button" id="btn-theme-toggle" class="app-utility-btn shrink-0" title="Cambiar tema claro / oscuro">
+          <svg aria-hidden="true" class="theme-icon-sun w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z"/>
+          </svg>
+          <svg aria-hidden="true" class="theme-icon-moon w-4 h-4 text-zinc-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z"/>
+          </svg>
+          <span class="sr-only">Cambiar tema</span>
+        </button>
+
+        <button type="button" id="btn-open-mobile-connect" class="app-utility-btn shrink-0" title="Abrir e instalar en tu celular">
+          <svg aria-hidden="true" class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2zm5 13h.01"/>
+          </svg>
+          <span class="hidden lg:inline">Celular</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- App Shell Content Area -->
+  <div class="app-shell-content">
+
+  <!-- Main Dashboard Container (Centered 960px Raycast Shell) -->
+  <main class="raycast-shell flex-1 w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+    <!-- Minimalist Global Filter Bar (<search> semantic landmark; hidden on Welcome/NBA/Reports/MonteCarlo) -->
+    <search id="global-filter-bar" class="hidden surface-panel rounded-lg p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <div class="flex items-center gap-2">
+            <label for="league-selector" class="text-xs font-medium text-zinc-400">Torneo</label>
+            <div class="raycast-select" id="league-custom-select">
+              <select id="league-selector" class="sr-only" tabindex="-1" aria-hidden="true">
+                <option value="ALL">Todos (Todas las ligas)</option>
+                <option value="PL">Premier League</option>
+                <option value="PD">LaLiga EA Sports</option>
+                <option value="SA">Serie A</option>
+                <option value="BL1">Bundesliga</option>
+                <option value="FL1">Ligue 1</option>
+                <option value="MX">Liga MX</option>
+                <option value="CL">UEFA Champions League</option>
+                <option value="EL">UEFA Europa League</option>
+                <option value="ECL">UEFA Conference League</option>
+                <option value="DED">Eredivisie</option>
+                <option value="PPL">Primeira Liga</option>
+              </select>
+              <button
+                type="button"
+                id="league-select-trigger"
+                class="raycast-select-trigger"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                aria-controls="league-select-menu"
+              >
+                <span id="league-trigger-badge" class="raycast-select-badge">PL</span>
+                <span id="league-trigger-label" class="truncate">Premier League</span>
+                <svg aria-hidden="true" class="raycast-select-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 8l4 4 4-4"/>
+                </svg>
+              </button>
+              <div id="league-select-menu" class="raycast-select-menu" role="listbox" aria-label="Seleccionar torneo" hidden>
+                <button type="button" class="raycast-select-option" role="option" data-value="ALL" aria-selected="false">
+                  <span class="raycast-select-badge">ALL</span>
+                  <span class="flex-1 truncate text-left">Todos (Todas las ligas)</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option is-selected" role="option" data-value="PL" aria-selected="true">
+                  <span class="raycast-select-badge">EPL</span>
+                  <span class="flex-1 truncate text-left">Premier League</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="PD" aria-selected="false">
+                  <span class="raycast-select-badge">LAL</span>
+                  <span class="flex-1 truncate text-left">LaLiga EA Sports</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="SA" aria-selected="false">
+                  <span class="raycast-select-badge">SEA</span>
+                  <span class="flex-1 truncate text-left">Serie A</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="BL1" aria-selected="false">
+                  <span class="raycast-select-badge">BUN</span>
+                  <span class="flex-1 truncate text-left">Bundesliga</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="FL1" aria-selected="false">
+                  <span class="raycast-select-badge">L1</span>
+                  <span class="flex-1 truncate text-left">Ligue 1</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="MX" aria-selected="false">
+                  <span class="raycast-select-badge">LMX</span>
+                  <span class="flex-1 truncate text-left">Liga MX</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="CL" aria-selected="false">
+                  <span class="raycast-select-badge">UCL</span>
+                  <span class="flex-1 truncate text-left">UEFA Champions League</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="EL" aria-selected="false">
+                  <span class="raycast-select-badge">UEL</span>
+                  <span class="flex-1 truncate text-left">UEFA Europa League</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="ECL" aria-selected="false">
+                  <span class="raycast-select-badge">UECL</span>
+                  <span class="flex-1 truncate text-left">UEFA Conference League</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="DED" aria-selected="false">
+                  <span class="raycast-select-badge">ERE</span>
+                  <span class="flex-1 truncate text-left">Eredivisie</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+                <button type="button" class="raycast-select-option" role="option" data-value="PPL" aria-selected="false">
+                  <span class="raycast-select-badge">LPT</span>
+                  <span class="flex-1 truncate text-left">Primeira Liga</span>
+                  <svg aria-hidden="true" class="raycast-select-check" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.5 3.5L15 7"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Accessible Global Injury/Suspension Toggle -->
+        <div class="flex items-center gap-1.5">
+          <label for="global-absences-toggle" class="filter-toggle-label px-3 rounded-lg bg-zinc-900/90 border border-zinc-800 hover:border-zinc-700 transition select-none">
+            <input type="checkbox" id="global-absences-toggle" checked class="checkbox-custom checkbox-brand">
+            <span class="text-xs font-medium text-zinc-200">Considerar bajas</span>
+          </label>
+          <span class="help-tip">
+            <button type="button" class="help-tip-btn" aria-label="Qué es Considerar bajas">?</button>
+            <span class="help-tip-bubble" role="tooltip">Ajusta los pronósticos cuando hay jugadores lesionados o sancionados.</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Chronological Date Filter Row -->
+      <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-zinc-800/60">
+        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtro por fechas">
+          <span class="text-xs font-medium text-zinc-400 mr-1">Fecha:</span>
+          <button type="button" data-date-mode="today" class="date-pill football-date-pill is-active">Hoy</button>
+          <button type="button" data-date-mode="tomorrow" class="date-pill football-date-pill">Mañana</button>
+          <button type="button" data-date-mode="week" class="date-pill football-date-pill">Próx. 7 días</button>
+          <button type="button" data-date-mode="all" class="date-pill football-date-pill">Todos</button>
+        </div>
+
+        <div class="flex items-center gap-2 control-input">
+          <label for="from-date-input" class="text-xs font-medium text-zinc-400">Día exacto</label>
+          <input type="date" id="from-date-input" class="bg-transparent text-xs font-mono text-zinc-200 focus:outline-none">
+        </div>
+      </div>
+
+      <!-- Subtle Quick League Chips -->
+      <div id="league-pills-bar" class="pill-toolbar pt-2.5 border-t border-zinc-800/60" aria-label="Acceso rápido a ligas">
+        <button type="button" data-league="ALL" class="league-pill">Todos</button>
+        <button type="button" data-league="PL" class="league-pill is-active">Premier League</button>
+        <button type="button" data-league="PD" class="league-pill">LaLiga</button>
+        <button type="button" data-league="SA" class="league-pill">Serie A</button>
+        <button type="button" data-league="BL1" class="league-pill">Bundesliga</button>
+        <button type="button" data-league="FL1" class="league-pill">Ligue 1</button>
+        <button type="button" data-league="MX" class="league-pill">Liga MX</button>
+        <button type="button" data-league="CL" class="league-pill">Champions League</button>
+        <button type="button" data-league="EL" class="league-pill">Europa League</button>
+        <button type="button" data-league="ECL" class="league-pill">Conference League</button>
+        <button type="button" data-league="DED" class="league-pill">Eredivisie</button>
+        <button type="button" data-league="PPL" class="league-pill">Primeira Liga</button>
+      </div>
+    </search>
+
+    <!-- VIEW 0: SCOUT PICKS & LEAGUES HUB -->
+    <section id="view-welcome" class="space-y-7">
+      <div class="surface-panel welcome-hero-panel rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span id="welcome-today-label" class="hero-eyebrow">Cargando fecha...</span>
+            <span id="welcome-live-badge" class="hidden text-xs font-mono px-2.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"></span>
+          </div>
+          <h1 class="section-heading text-zinc-100">Picks Inteligentes de Hoy</h1>
+          <p class="section-subtext text-sm text-zinc-400">Toca cualquier recomendación para ver por qué destaca y sus últimos 5 partidos.</p>
+        </div>
+        <button type="button" id="btn-refresh-welcome" class="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 text-xs font-medium transition">
+          ↻ Actualizar
+        </button>
+      </div>
+
+      <!-- Section A: Raycast Command Search + Split-View (60% List / 40% Inspector) -->
+      <div class="space-y-3.5">
+        <div class="welcome-command-bar">
+          <svg aria-hidden="true" class="w-4 h-4 text-zinc-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"/>
+          </svg>
+          <input
+            type="search"
+            id="welcome-quick-search"
+            class="welcome-command-input"
+            placeholder="Filtrar picks por equipo, liga o mercado... (↑↓ navegar · Enter análisis)"
+            aria-label="Filtrar picks de hoy"
+            autocomplete="off"
+          >
+          <kbd class="kbd-badge hidden sm:inline-flex">/</kbd>
+          <kbd class="kbd-badge hidden sm:inline-flex">↑↓</kbd>
+          <kbd class="kbd-badge hidden sm:inline-flex">Enter ↵</kbd>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div id="welcome-market-filters" class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar picks por mercado">
+            <button type="button" data-pick-filter="ALL" class="date-pill pick-filter-pill is-active">Todos</button>
+            <button type="button" data-pick-filter="Resultado" class="date-pill pick-filter-pill">Resultado</button>
+            <button type="button" data-pick-filter="Goles" class="date-pill pick-filter-pill">Goles / Ambos marcan</button>
+            <button type="button" data-pick-filter="Córners" class="date-pill pick-filter-pill">Córners</button>
+            <button type="button" data-pick-filter="Tarjetas" class="date-pill pick-filter-pill">Tarjetas</button>
+            <button type="button" data-pick-filter="Jugador" class="date-pill pick-filter-pill">Jugadores</button>
+            <button type="button" data-pick-filter="NBA" class="date-pill pick-filter-pill">NBA</button>
+          </div>
+          <span id="welcome-picks-meta" class="text-xs font-mono text-zinc-500"></span>
+        </div>
+
+        <div class="welcome-split-layout">
+          <div id="welcome-top-picks-grid" class="welcome-list-panel" role="listbox" aria-label="Picks destacados de hoy">
+            <div class="p-8 text-center text-sm text-zinc-400 animate-pulse">
+              Analizando mercados y cuotas del día...
+            </div>
+          </div>
+
+          <aside id="welcome-inspector-panel" class="welcome-inspector-panel" aria-live="polite" aria-label="Inspector del pick seleccionado">
+            <div class="py-8 text-center text-xs text-zinc-500">
+              Selecciona un pick de la lista para ver su proyección estadística, tendencia y cuota justa.
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Section A.5: Recommended Zero-Correlation Parlays -->
+      <div id="welcome-parlays-section" class="space-y-3 hidden">
+        <div class="flex items-baseline justify-between gap-2 flex-wrap">
+          <div>
+            <h2 class="text-base font-semibold text-zinc-100">Combinadas Sugeridas</h2>
+            <p class="text-xs text-zinc-400">Selecciones de distintos partidos para mejorar la ganancia.</p>
+          </div>
+          <span id="welcome-parlays-meta" class="text-xs font-mono text-zinc-500"></span>
+        </div>
+        <div id="welcome-parlays-grid" class="grid grid-cols-1 lg:grid-cols-3 gap-3.5"></div>
+      </div>
+
+      <!-- Section B: Leagues Directory -->
+      <div class="space-y-3">
+        <div class="flex items-baseline justify-between gap-2">
+          <h2 class="text-base font-semibold text-zinc-100">Agenda por Competición</h2>
+          <span class="text-xs text-zinc-500">Toca una liga para ver todos sus partidos</span>
+        </div>
+        <div id="welcome-leagues-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+          <div class="surface-panel rounded-xl p-6 text-center text-sm text-zinc-400 animate-pulse col-span-2 sm:col-span-3 lg:col-span-4">
+            Sincronizando agenda oficial...
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 1: MATCH CENTER -->
+    <section id="view-matches" class="hidden space-y-5">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="section-heading text-zinc-100">Partidos y Progresión en Vivo</h2>
+          <p class="section-subtext text-sm text-zinc-400">Ordenados por fecha y hora local. Pulsa <strong>Ver Picks</strong> o <strong>Análisis 360°</strong> en cada partido.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="live-status-pill" role="status" aria-live="polite" class="hidden text-xs font-mono px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"></span>
+          <button type="button" id="btn-filter-live-only" aria-pressed="false" class="hidden px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 text-xs font-medium transition">
+            Solo en vivo
+          </button>
+          <button type="button" id="btn-refresh-live" class="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 text-xs font-mono transition">
+            ↻ Actualizar
+          </button>
+          <span id="provider-source-badge" class="text-xs font-mono text-zinc-500"></span>
+        </div>
+      </div>
+
+      <div id="matches-grid" class="space-y-6">
+        <div class="surface-panel rounded-xl p-8 text-center text-sm text-zinc-400 animate-pulse">
+          Preparando partidos y pronósticos...
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW: PICKS REPORTS -->
+    <section id="view-reports" class="hidden space-y-5">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="section-heading text-zinc-100">Picks Acertados y Efectividad</h2>
+          <p class="section-subtext text-sm text-zinc-400">Cada pick recomendado se guarda antes del partido y se actualiza automáticamente al finalizar con el marcador y estadísticas oficiales.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btn-report-capture" class="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700/80 text-xs font-medium transition">Capturar picks de hoy</button>
+          <button type="button" id="btn-report-generate" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold transition">Actualizar resultados</button>
+        </div>
+      </div>
+
+      <div class="surface-panel rounded-xl p-3 flex flex-wrap items-center gap-3">
+        <label class="flex items-center gap-2 text-xs font-medium text-zinc-400">Deporte
+          <select id="report-sport" class="control-input text-sm"><option value="">Todos</option><option value="football">Fútbol</option><option value="nba">NBA</option></select>
+        </label>
+        <label class="flex items-center gap-2 text-xs font-medium text-zinc-400">Periodo
+          <select id="report-days" class="control-input text-sm"><option value="">Todo el historial</option><option value="7">Últimos 7 días</option><option value="30">Últimos 30 días</option><option value="90">Últimos 90 días</option></select>
+        </label>
+        <label class="flex items-center gap-2 text-xs font-medium text-zinc-400">Estado
+          <select id="report-status" class="control-input text-sm"><option value="">Todos</option><option value="won">Solo Acertados</option><option value="lost">Fallados</option><option value="pending">Pendientes</option></select>
+        </label>
+        <span id="report-status-msg" role="status" aria-live="polite" class="text-xs font-mono text-zinc-500"></span>
+      </div>
+
+      <div id="report-kpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+
+      <!-- Highlighted In-App Won Picks Section -->
+      <div class="surface-panel rounded-xl p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-semibold text-zinc-100">Picks Acertados Verificados</h3>
+          <span id="report-won-count-badge" class="text-xs font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">0 acertados</span>
+        </div>
+        <div id="report-won-highlights" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="surface-panel rounded-xl p-5 space-y-3">
+          <h3 class="text-sm font-semibold text-zinc-200">Aciertos por día</h3>
+          <div class="h-56"><canvas id="report-trend-chart"></canvas></div>
+        </div>
+        <div class="surface-panel rounded-xl p-5 space-y-4">
+          <h3 class="text-sm font-semibold text-zinc-200">Efectividad por mercado</h3>
+          <div id="report-by-category" class="space-y-2.5"></div>
+        </div>
+        <div class="surface-panel rounded-xl p-5 space-y-4">
+          <h3 class="text-sm font-semibold text-zinc-200">Efectividad por liga / deporte</h3>
+          <div id="report-by-league" class="space-y-2.5"></div>
+        </div>
+        <div class="surface-panel rounded-xl p-5 space-y-4">
+          <div class="flex items-center gap-1.5">
+            <h3 class="text-sm font-semibold text-zinc-200">Precisión real: pronóstico vs. resultado</h3>
+            <span class="help-tip">
+              <button type="button" class="help-tip-btn" aria-label="Qué es Precisión real">?</button>
+              <span class="help-tip-bubble" role="tooltip">Compara qué tan seguido aciertan los porcentajes que mostramos.</span>
+            </span>
+          </div>
+          <div id="report-by-confidence" class="space-y-2.5"></div>
+        </div>
+      </div>
+
+      <div class="space-y-2.5">
+        <h3 class="text-sm font-semibold text-zinc-200">Detalle por partido (Calificados primero)</h3>
+        <div id="report-matches" class="space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- VIEW: NBA -->
+    <section id="view-nba" class="hidden space-y-5">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="section-heading text-zinc-100">NBA · Partidos y Pronósticos</h2>
+          <p class="section-subtext text-sm text-zinc-400">Ordenados por fecha y hora local. Probabilidad de victoria, hándicap y total de puntos con recálculo en vivo.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtro por fecha NBA">
+            <button type="button" data-nba-mode="today" class="date-pill nba-date-pill is-active">Hoy</button>
+            <button type="button" data-nba-mode="tomorrow" class="date-pill nba-date-pill">Mañana</button>
+            <button type="button" data-nba-mode="all" class="date-pill nba-date-pill">Próx. 4 días</button>
+          </div>
+          <div class="flex items-center gap-2 control-input">
+            <label for="nba-from-date" class="text-xs font-medium text-zinc-400">Día exacto</label>
+            <input type="date" id="nba-from-date" class="bg-transparent text-xs font-mono text-zinc-200 focus:outline-none">
+          </div>
+          <button type="button" id="btn-refresh-nba" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 text-xs font-mono transition">↻ Actualizar</button>
+          <span id="nba-source-badge" role="status" aria-live="polite" class="text-xs font-mono text-zinc-500"></span>
+        </div>
+      </div>
+      <div id="nba-grid" class="space-y-6"></div>
+    </section>
+
+    <!-- VIEW 2: PLAYER PROPS HUB -->
+    <section id="view-players" class="hidden space-y-6">
+      <div>
+        <h2 class="section-heading text-zinc-100">Goleadores y Tiros al Arco</h2>
+        <p class="section-subtext text-sm text-zinc-400">Proyecciones por jugador según minutos esperados, defensa rival y cobradores de penal.</p>
+      </div>
+
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div class="space-y-2.5">
+          <h3 id="caption-goalscorers" class="text-sm font-semibold text-zinc-200">Candidatos a Gol (Anota en el partido y 1er Gol)</h3>
+          <div tabindex="0" role="region" aria-labelledby="caption-goalscorers" class="table-wrapper">
+            <table class="responsive-data-table" style="--label-2:'Partido'; --label-3:'Goles esp.'; --label-4:'Marca Gol'; --label-5:'Cuota Justa'; --label-6:'1er Gol'; --label-7:'2+ Goles';">
+              <thead>
+                <tr>
+                  <th scope="col">Jugador</th>
+                  <th scope="col">Partido</th>
+                  <th scope="col" class="text-right">Goles esp.</th>
+                  <th scope="col" class="text-right">Gol</th>
+                  <th scope="col" class="text-right">Cuota</th>
+                  <th scope="col" class="text-right">1er Gol</th>
+                  <th scope="col" class="text-right">2+</th>
+                </tr>
+              </thead>
+              <tbody id="players-goalscorers-tbody">
+                <tr><td colspan="7" class="text-center py-6 text-zinc-500">Cargando goleadores...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="space-y-2.5">
+          <h3 id="caption-sot" class="text-sm font-semibold text-zinc-200">Tiros al Arco por Jugador</h3>
+          <div tabindex="0" role="region" aria-labelledby="caption-sot" class="table-wrapper">
+            <table class="responsive-data-table" style="--label-2:'Partido'; --label-3:'Tiros'; --label-4:'Tiros al arco'; --label-5:'1+ al arco'; --label-6:'2+ al arco'; --label-7:'3+ Tiros';">
+              <thead>
+                <tr>
+                  <th scope="col">Jugador</th>
+                  <th scope="col">Partido</th>
+                  <th scope="col" class="text-right">Tiros</th>
+                  <th scope="col" class="text-right">Tiros al arco</th>
+                  <th scope="col" class="text-right">1+ al arco</th>
+                  <th scope="col" class="text-right">2+ al arco</th>
+                  <th scope="col" class="text-right">3+ Tot.</th>
+                </tr>
+              </thead>
+              <tbody id="players-sot-tbody">
+                <tr><td colspan="7" class="text-center py-6 text-zinc-500">Cargando tiros a puerta...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="surface-panel rounded-xl p-5 space-y-3">
+        <h3 class="text-sm font-semibold text-zinc-200">Mayor Riesgo de Tarjeta (Faltas + Rigor Arbitral)</h3>
+        <div id="players-cards-strip" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: MONTE CARLO SIMULATOR -->
+    <section id="view-simulator" class="hidden space-y-6">
+      <div>
+        <h2 class="section-heading text-zinc-100">Simulador de Partido (10,000 Pruebas)</h2>
+        <p class="section-subtext text-sm text-zinc-400">Prueba escenarios de partido combinando goles, córners y tarjetas.</p>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <form id="mc-simulator-form" class="surface-panel p-5 rounded-xl space-y-4">
+          <h3 class="text-sm font-semibold text-zinc-200 border-b border-zinc-800/80 pb-2.5">Parámetros del Encuentro</h3>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="sim-home-name" class="block text-xs font-medium text-zinc-400 mb-1">Local</label>
+              <input type="text" id="sim-home-name" value="Athletic Club" class="w-full control-input text-sm">
+            </div>
+            <div>
+              <label for="sim-away-name" class="block text-xs font-medium text-zinc-400 mb-1">Visitante</label>
+              <input type="text" id="sim-away-name" value="SS Lazio" class="w-full control-input text-sm">
+            </div>
+          </div>
+
+          <div>
+            <label for="sim-lambda-h" class="flex justify-between text-xs font-medium text-zinc-300 mb-1">
+              <span class="inline-flex items-center gap-1">
+                <span>Goles esperados (Local)</span>
+                <span class="help-tip">
+                  <button type="button" class="help-tip-btn" aria-label="Qué es Goles esperados">?</button>
+                  <span class="help-tip-bubble" role="tooltip">Promedio de goles que esperas que anote el equipo en el partido.</span>
+                </span>
+              </span>
+              <span id="lbl-sim-lh" class="text-emerald-400 font-mono font-semibold">1.65</span>
+            </label>
+            <input type="range" id="sim-lambda-h" min="0.2" max="4.2" step="0.05" value="1.65" class="w-full">
+          </div>
+
+          <div>
+            <label for="sim-mu-a" class="flex justify-between text-xs font-medium text-zinc-300 mb-1">
+              <span>Goles esperados (Visitante)</span>
+              <span id="lbl-sim-ma" class="text-rose-400 font-mono font-semibold">1.20</span>
+            </label>
+            <input type="range" id="sim-mu-a" min="0.2" max="4.2" step="0.05" value="1.20" class="w-full">
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 pt-2 border-t border-zinc-800/80">
+            <div>
+              <label for="sim-corn-h" class="flex justify-between text-xs text-zinc-400 mb-1">
+                <span>Córners L</span>
+                <span id="lbl-sim-ch" class="text-zinc-200 font-mono">6.1</span>
+              </label>
+              <input type="range" id="sim-corn-h" min="2.0" max="10.5" step="0.1" value="6.1" class="w-full">
+            </div>
+            <div>
+              <label for="sim-corn-a" class="flex justify-between text-xs text-zinc-400 mb-1">
+                <span>Córners V</span>
+                <span id="lbl-sim-ca" class="text-zinc-200 font-mono">4.4</span>
+              </label>
+              <input type="range" id="sim-corn-a" min="2.0" max="10.5" step="0.1" value="4.4" class="w-full">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="sim-card-h" class="flex justify-between text-xs text-zinc-400 mb-1">
+                <span>Tarjetas L</span>
+                <span id="lbl-sim-yh" class="text-zinc-200 font-mono">2.2</span>
+              </label>
+              <input type="range" id="sim-card-h" min="0.5" max="5.0" step="0.1" value="2.2" class="w-full">
+            </div>
+            <div>
+              <label for="sim-card-a" class="flex justify-between text-xs text-zinc-400 mb-1">
+                <span>Tarjetas V</span>
+                <span id="lbl-sim-ya" class="text-zinc-200 font-mono">2.5</span>
+              </label>
+              <input type="range" id="sim-card-a" min="0.5" max="5.0" step="0.1" value="2.5" class="w-full">
+            </div>
+          </div>
+
+          <button type="submit" class="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-sm font-semibold rounded-lg transition">
+            Simular 10,000 partidos
+          </button>
+        </form>
+
+        <div class="lg:col-span-2 space-y-4">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="surface-panel p-4 rounded-xl">
+              <span class="text-xs text-zinc-400 block">Victoria Local</span>
+              <strong id="res-sim-home" class="text-xl font-semibold text-emerald-400 font-mono mt-1 block">--%</strong>
+              <span id="res-xpts-home" class="text-xs text-zinc-500 font-mono">Puntos esp.: --</span>
+            </div>
+            <div class="surface-panel p-4 rounded-xl">
+              <span class="text-xs text-zinc-400 block">Empate</span>
+              <strong id="res-sim-draw" class="text-xl font-semibold text-zinc-200 font-mono mt-1 block">--%</strong>
+              <span class="text-xs text-zinc-500 font-mono">1 pto</span>
+            </div>
+            <div class="surface-panel p-4 rounded-xl">
+              <span class="text-xs text-zinc-400 block">Victoria Visitante</span>
+              <strong id="res-sim-away" class="text-xl font-semibold text-rose-400 font-mono mt-1 block">--%</strong>
+              <span id="res-xpts-away" class="text-xs text-zinc-500 font-mono">Puntos esp.: --</span>
+            </div>
+            <div class="surface-panel p-4 rounded-xl">
+              <span class="text-xs text-zinc-400 block">Medias Secundarias</span>
+              <strong id="res-sim-corners" class="text-base font-semibold text-zinc-100 font-mono mt-1.5 block">--</strong>
+              <span id="res-sim-cards" class="text-xs text-zinc-400 font-mono">Tarjetas esp.: --</span>
+            </div>
+          </div>
+
+          <div class="surface-panel p-5 rounded-xl">
+            <h3 class="text-xs font-medium text-zinc-400 mb-3">Frecuencias Simuladas (%)</h3>
+            <div class="h-64">
+              <canvas id="mc-chart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: STANDINGS -->
+    <section id="view-standings" class="hidden space-y-4">
+      <div>
+        <h2 id="caption-standings" class="section-heading text-zinc-100">Clasificación y Forma</h2>
+        <p class="section-subtext text-sm text-zinc-400">Tabla oficial actualizada del torneo seleccionado.</p>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="caption-standings" class="table-wrapper">
+        <table class="responsive-data-table" style="--label-2:'Posición'; --label-3:'PJ'; --label-4:'Ganados'; --label-5:'Empatados'; --label-6:'Perdidos'; --label-7:'GF'; --label-8:'GC'; --label-9:'Dif. Goles'; --label-10:'Puntos / Forma';">
+          <thead>
+            <tr>
+              <th scope="col">Equipo</th>
+              <th scope="col" class="text-center">Pos</th>
+              <th scope="col" class="text-center">PJ</th>
+              <th scope="col" class="text-center">G</th>
+              <th scope="col" class="text-center">E</th>
+              <th scope="col" class="text-center">P</th>
+              <th scope="col" class="text-center">GF</th>
+              <th scope="col" class="text-center">GC</th>
+              <th scope="col" class="text-center">DG</th>
+              <th scope="col" class="text-center">Pts / Forma</th>
+            </tr>
+          </thead>
+          <tbody id="standings-tbody">
+            <tr><td colspan="10" class="text-center py-8 text-zinc-500">Cargando clasificación...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Native Modal Dialog with Light-Dismiss (closedby="any") -->
+  <dialog id="match-detail-dialog" closedby="any" aria-labelledby="dialog-match-title" class="analysis-modal">
+    <div class="border-b border-zinc-800/90 bg-zinc-950 px-6 py-4 flex items-center justify-between gap-4">
+      <div class="min-w-0">
+        <span id="dialog-league-stage" class="text-xs font-mono text-zinc-400 block"></span>
+        <h2 id="dialog-match-title" class="text-lg font-semibold text-zinc-100 truncate">Análisis 360° del Partido</h2>
+      </div>
+      <form method="dialog">
+        <button type="submit" class="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-xs font-medium transition inline-flex items-center gap-1.5">
+          Cerrar <kbd class="kbd-badge">Esc</kbd>
+        </button>
+      </form>
+    </div>
+
+    <div id="dialog-body-content" class="modal-scroll-body space-y-5">
+      <!-- Populated dynamically in app.js -->
+    </div>
+  </dialog>
+
+  <!-- Mobile Connect & Install Dialog -->
+  <dialog id="mobile-connect-dialog" closedby="any" aria-labelledby="mobile-dialog-title" class="analysis-modal" style="inline-size: min(94%, 520px);">
+    <div class="border-b border-zinc-800/90 bg-zinc-950 px-5 py-3.5 flex items-center justify-between gap-3">
+      <h2 id="mobile-dialog-title" class="text-base font-semibold text-zinc-100">Usar OGSTATS en tu Celular</h2>
+      <form method="dialog">
+        <button type="submit" class="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-xs font-medium transition inline-flex items-center gap-1.5">Cerrar <kbd class="kbd-badge">Esc</kbd></button>
+      </form>
+    </div>
+    <div class="modal-scroll-body space-y-4 text-xs text-zinc-300">
+      <div class="p-3.5 rounded-xl bg-zinc-900/60 border border-zinc-800/80 space-y-2">
+        <span class="text-2xs font-mono uppercase tracking-wider text-zinc-500 block">1. Abre esta dirección en tu celular (mismo Wi-Fi)</span>
+        <div class="flex items-center justify-between gap-2">
+          <code id="mobile-lan-url" class="text-sm font-mono font-semibold text-emerald-400 break-all">Detectando IP local...</code>
+          <button type="button" id="btn-copy-lan-url" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold shrink-0 transition">Copiar</button>
+        </div>
+        <span id="mobile-copy-feedback" class="text-2xs font-mono text-emerald-400 hidden">Enlace copiado al portapapeles</span>
+      </div>
+      <div class="p-3.5 rounded-xl bg-zinc-900/60 border border-zinc-800/80 space-y-1.5">
+        <strong class="text-zinc-100 block">2. Instálala como App en tu pantalla de inicio</strong>
+        <p><strong>Android (Chrome):</strong> Menú <span class="font-mono">⋮</span> → <em>Instalar aplicación</em> o <em>Agregar a pantalla de inicio</em>.</p>
+        <p><strong>iPhone (Safari):</strong> Botón <em>Compartir</em> → <em>Agregar a inicio</em>.</p>
+      </div>
+      <div id="mobile-install-prompt-box" class="hidden">
+        <button type="button" id="btn-pwa-install" class="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold transition">Instalar App en este dispositivo</button>
+      </div>
+      <p class="text-2xs text-zinc-500">Si tu celular no logra conectar por Wi-Fi, acepta la alerta del Firewall de Windows para Python o cambia tu red Wi-Fi de Pública a Privada en Windows.</p>
+    </div>
+  </dialog>
+
+  <!-- Raycast Command Palette Modal (Ctrl+K / Cmd+K) -->
+  <dialog id="command-palette-dialog" closedby="any" aria-label="Paleta de comandos OGSTATS" class="command-palette-modal">
+    <div class="flex items-center gap-3 px-4 py-3 border-b border-zinc-800/80">
+      <svg aria-hidden="true" class="w-4 h-4 text-[#FF6363] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"/>
+      </svg>
+      <input
+        type="search"
+        id="command-palette-input"
+        class="welcome-command-input"
+        placeholder="Ir a vista, liga o pick de hoy..."
+        autocomplete="off"
+      >
+      <kbd>Esc</kbd>
+    </div>
+    <div id="command-palette-results" class="p-2 max-h-[360px] overflow-y-auto space-y-1" role="listbox"></div>
+    <div class="px-4 py-2 border-t border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-500">
+      <span>OGSTATS Command Palette</span>
+      <div class="flex items-center gap-2">
+        <span>Navegar</span><kbd>↑↓</kbd>
+        <span>Abrir</span><kbd>Enter ↵</kbd>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Mobile Bottom Navigation Dock (< 768px) -->
+  <nav aria-label="Navegación móvil" class="mobile-bottom-nav md:hidden">
+    <button type="button" data-tab="welcome" class="mobile-nav-btn is-active">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6h-5v6H4a1 1 0 01-1-1v-9.5z"/></svg>
+      <span>Inicio</span>
+    </button>
+    <button type="button" data-tab="matches" class="mobile-nav-btn">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7l3 2.2-1.1 3.6h-3.8L9 9.2 12 7z"/></svg>
+      <span>Fútbol</span>
+    </button>
+    <button type="button" data-tab="nba" class="mobile-nav-btn">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3.6 9.5c4.5 1.8 12.3 1.8 16.8 0M3.6 14.5c4.5-1.8 12.3-1.8 16.8 0M12 3v18"/></svg>
+      <span>NBA</span>
+    </button>
+    <button type="button" data-tab="players" class="mobile-nav-btn">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11a4 4 0 10-8 0 4 4 0 008 0zm-11 9a7 7 0 0114 0"/></svg>
+      <span>Jugadores</span>
+    </button>
+    <button type="button" data-tab="reports" class="mobile-nav-btn">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 15V9m5 6V5m5 10v-4"/></svg>
+      <span>Reportes</span>
+    </button>
+    <button type="button" data-tab="standings" class="mobile-nav-btn">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+      <span>Tabla</span>
+    </button>
+    <button type="button" data-tab="simulator" class="mobile-nav-btn">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M4 17h16M9 7v0m6 10v0"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
+      <span>Simular</span>
+    </button>
+  </nav>
+
+  <!-- Raycast Action Panel Footer Bar (Desktop) + Mobile Footer -->
+  <footer class="md:hidden border-t border-zinc-800/70 py-5 pb-24 text-center text-xs text-zinc-500 px-4">
+    OGSTATS · Fútbol y NBA · <a href="/docs" target="_blank" rel="noopener" class="hover:text-zinc-300 underline-offset-2 hover:underline">API</a>
+  </footer>
+
+  <div id="app-action-footer" class="hidden md:block app-action-footer" role="contentinfo">
+    <div class="app-action-footer-inner">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-2 h-2 rounded-full bg-[#30D158] shrink-0"></span>
+        <span id="footer-system-status" class="truncate">En vivo · OGSTATS</span>
+        <span class="text-zinc-600">·</span>
+        <a href="/docs" target="_blank" rel="noopener" class="hover:text-zinc-200 transition">API</a>
+      </div>
+      <div class="flex items-center gap-3.5 shrink-0">
+        <span class="inline-flex items-center gap-1.5"><kbd class="kbd-badge">↑↓</kbd><span>Navegar</span></span>
+        <span class="inline-flex items-center gap-1.5"><kbd class="kbd-badge">↵</kbd><span>Abrir</span></span>
+        <span class="inline-flex items-center gap-1.5"><kbd class="kbd-badge">/</kbd><span>Buscar</span></span>
+        <span class="inline-flex items-center gap-1.5"><kbd class="kbd-badge">Ctrl K</kbd><span>Comandos</span></span>
+        <span class="inline-flex items-center gap-1.5"><kbd class="kbd-badge">Esc</kbd><span>Limpiar</span></span>
+        <span class="inline-flex items-center gap-1.5"><kbd class="kbd-badge">1-7</kbd><span>Vistas</span></span>
+      </div>
+    </div>
+  </div>
+
+  </div> <!-- /.app-shell-content -->
+
+  <script src="https://cdn.jsdelivr.net/npm/motion@11.11.13/dist/motion.js" defer></script>
+  <script src="/static/app.js?v=4.2" defer></script>
+</body>
+</html>

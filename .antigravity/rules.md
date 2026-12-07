@@ -1,0 +1,13 @@
+﻿# OGSTATS Frontend Rules
+- Scope: ONLY edit inside `frontend/`. NEVER touch `ogstats/` unless explicitly asked.
+- Stack: React 19, TS strict, Tailwind CSS, shadcn/ui, Lucide, Motion (`motion/react`), Recharts, TanStack Query.
+- Mobile-First (360px-430px first, scale to desktop):
+  - Zero horizontal overflow (`overflow-x-hidden` root).
+  - Touch targets >= 44x44px. Support `env(safe-area-inset-bottom)`.
+  - `tabular-nums` + mono font on odds, probabilities, scores, ROI, %.
+  - Always display matchups with `vs` (NEVER `@`).
+  - Dense tables on mobile -> stacked cards or compact list + Bottom Sheet (`ResponsiveSheet`).
+  - Motion: transform/opacity only, respect `prefers-reduced-motion`.
+  - Dark mode default, light mode supported.
+- API: NEVER rename JSON keys from `frontend/src/types/api.ts`. Always pass `tz` param when supported.
+- Output style: NO explanations, NO summaries. Reply ONLY with modified file paths and `npx tsc --noEmit` status.

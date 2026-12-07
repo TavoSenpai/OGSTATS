@@ -1,0 +1,14 @@
+﻿.venv/
+**/__pycache__/
+*.db
+*.sqlite3
+ogstats/presentation/web/static/
+frontend/node_modules/
+frontend/dist/
+frontend/package-lock.json
+*.log
+*.lock
+
+# DESCOMENTA la siguiente línea después de terminar la Fase 0
+# y vuelve a comentarla solo en la Fase 3:
+#ogstats/

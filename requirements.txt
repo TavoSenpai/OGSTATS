@@ -1,0 +1,27 @@
+# Core Backend & API
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.9.0
+python-dotenv>=1.0.0
+httpx>=0.27.0
+requests>=2.32.0
+
+# Data Engineering & Analytics
+pandas>=2.2.0
+numpy>=2.0.0
+scipy>=1.14.0
+scikit-learn>=1.5.0
+statsmodels>=0.14.0
+
+# Optional Football Open Data (StatsBomb)
+statsbombpy>=1.14.0
+
+# PostgreSQL (picks ledger en Neon / Supabase)
+psycopg[binary]>=3.2.0
+psycopg-pool>=3.2.0
+
+# Redis (cache compartida en Upstash)
+redis>=5.2.0
+
+# Seguridad & Rate Limiting
+slowapi>=0.1.9
