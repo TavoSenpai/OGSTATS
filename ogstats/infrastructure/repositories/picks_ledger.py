@@ -131,7 +131,7 @@ class PicksLedger:
                 self.database_url,
                 min_size=1,
                 max_size=5,
-                kwargs={"row_factory": dict_row},
+                kwargs={"row_factory": dict_row, "prepare_threshold": None},
                 open=True,
             )
             with self._pool.connection() as conn:
