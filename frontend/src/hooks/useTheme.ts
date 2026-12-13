@@ -23,7 +23,12 @@ export function useTheme() {
     if (typeof document === "undefined") {
       return;
     }
-    document.documentElement.classList.toggle("dark", theme === "dark");
+    const isDark = theme === "dark";
+    document.documentElement.classList.toggle("dark", isDark);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", isDark ? "#07080A" : "#F7F7F8");
+    }
     try {
       window.localStorage.setItem(STORAGE_KEY, theme);
     } catch {

@@ -1,7 +1,19 @@
 """NBA basketball engine: normal-margin / normal-total model with B2B fatigue, splits, market anchoring & high-conviction alt-lines."""
 
 import math
-from typing import Any, Dict, List, Optional
+from typing import AbstractSet, Any, Dict, List, Optional
+
+from ogstats.engines.calibration import (
+    HierarchicalPlattCalibrator,
+    blend_logit_probabilities,
+    calibrated_confidence_tier,
+)
+from ogstats.engines.statistical_guards import (
+    MIN_PUBLISHED_PROB,
+    apply_temperature_scaling,
+    compute_zscore_regression,
+    is_shadow_pick,
+)
 
 MARGIN_SD = 12.0
 TOTAL_SD = 17.5
@@ -47,8 +59,11 @@ class NBAEngine:
         live: Optional[Dict[str, Any]] = None,
         market_odds: Optional[Dict[str, Any]] = None,
         calibration_factors: Optional[Dict[str, float]] = None,
+        calibration_temperatures: Optional[Dict[str, float]] = None,
         home_recent_games: Optional[List[Dict[str, Any]]] = None,
         away_recent_games: Optional[List[Dict[str, Any]]] = None,
+        platt_calibrator: Optional[HierarchicalPlattCalibrator] = None,
+        killed_categories: Optional[AbstractSet[str]] = None,
     ) -> Dict[str, Any]:
         # Pre-game expected points: blend each offense with opponent defensive allowance
         pts_h = 0.5 * (home["off"] + away["allowed"]) + HOME_COURT_PTS / 2
@@ -77,6 +92,21 @@ class NBAEngine:
             pts_a -= 2.8
             pts_h += 0.9
 
+        # Z-Score mean reversion damping on last 5 games (bounded ±2.5 pts)
+        h_pts_rec = [float(g["team_score"]) for g in (home_recent_games or []) if g.get("team_score") is not None]
+        a_pts_rec = [float(g["team_score"]) for g in (away_recent_games or []) if g.get("team_score") is not None]
+        z_nba_h, damp_nba_h = compute_zscore_regression(h_pts_rec, float(home["off"]), 9.5)
+        z_nba_a, damp_nba_a = compute_zscore_regression(a_pts_rec, float(away["off"]), 9.5)
+        if abs(z_nba_h) >= 1.6:
+            pts_h += max(-2.5, min(2.5, pts_h * (damp_nba_h - 1.0)))
+        if abs(z_nba_a) >= 1.6:
+            pts_a += max(-2.5, min(2.5, pts_a * (damp_nba_a - 1.0)))
+        nba_reg_tag: Optional[str] = None
+        if max(abs(z_nba_h), abs(z_nba_a)) >= 1.6:
+            nba_reg_tag = "Regresión esperada"
+        elif 0.6 <= max(z_nba_h, z_nba_a) < 1.6:
+            nba_reg_tag = "Ritmo sostenido"
+
         exp_margin = pts_h - pts_a
         exp_total = pts_h + pts_a
 
@@ -96,12 +126,13 @@ class NBAEngine:
 
         mkt = market_odds or {}
         calib = calibration_factors or {}
+        temps = calibration_temperatures or {}
 
         # Market-anchored win probability (pre-game) to prevent overconfident outliers
         p_home_model = _phi(m_mean / m_sd)
         mkt_p_home = mkt.get("home_win")
         if not live and mkt_p_home is not None and 0.05 < float(mkt_p_home) < 0.95:
-            p_home = 0.55 * p_home_model + 0.45 * float(mkt_p_home)
+            p_home = blend_logit_probabilities(p_home_model, float(mkt_p_home), w_model=0.55, w_market=0.45)
         else:
             p_home = p_home_model
         p_away = 1.0 - p_home
@@ -132,9 +163,23 @@ class NBAEngine:
         proj_h = (eff_total + eff_margin) / 2
         proj_a = (eff_total - eff_margin) / 2
 
+        raw_nba_map: Dict[Any, float] = {}
+
         def _cal_nba(cat: str, p: float) -> float:
+            if platt_calibrator is not None:
+                raw_p = max(0.05, min(0.94, float(p)))
+                cal_p = max(0.05, min(0.94, platt_calibrator.predict("nba", cat, raw_p, league="NBA")))
+                raw_nba_map[(cat, round(cal_p, 6))] = round(raw_p, 4)
+                return cal_p
+
             f = float(calib.get(cat, 1.0))
-            return max(0.05, min(0.94, p * f))
+            adj = max(0.05, min(0.94, p * f))
+            t = float(temps.get(cat, 1.0))
+            if t > 1.0:
+                adj = apply_temperature_scaling(adj, t)
+            adj = max(0.05, min(0.94, adj))
+            raw_nba_map[(cat, round(adj, 6))] = round(float(p), 4)
+            return adj
 
         def _nba_confluence(
             p_val: float,
@@ -186,8 +231,10 @@ class NBAEngine:
         def _nba_recent(games: List[Dict[str, Any]], pred_fn, stat_fn=None) -> tuple:
             items = []
             for g in games[:5]:
-                hit = bool(pred_fn(g))
+                ev_res = pred_fn(g)
+                hit = bool(ev_res) if ev_res is not None else None
                 items.append({
+                    "event_id": str(g.get("id") or "") or None,
                     "date": str(g.get("date") or "")[:10],
                     "matchup": f"{g.get('team', '')} vs {g.get('opponent', '')}".strip(),
                     "score": str(g.get("score") or ""),
@@ -196,33 +243,123 @@ class NBAEngine:
                     "hit": hit,
                     "competition": "NBA",
                 })
-            dots = [1 if x["hit"] else 0 for x in items]
+            dots = [1 if x["hit"] else 0 for x in items if x["hit"] is not None]
             return items, dots
+
+        home_lbl = str(home.get("short") or home.get("name") or "Local")
+        away_lbl = str(away.get("short") or away.get("name") or "Visita")
+
+        def _nba_team_comparison(
+            metric_label: str,
+            h_pred,
+            a_pred,
+            stat_fn=None,
+            home_condition: Optional[str] = None,
+            away_condition: Optional[str] = None,
+        ) -> Dict[str, Any]:
+            h_items, _ = _nba_recent(h_rec, h_pred, stat_fn)
+            a_items, _ = _nba_recent(a_rec, a_pred, stat_fn)
+            h_hits = sum(1 for x in h_items if x["hit"] is True)
+            h_tot = sum(1 for x in h_items if x["hit"] is not None)
+            a_hits = sum(1 for x in a_items if x["hit"] is True)
+            a_tot = sum(1 for x in a_items if x["hit"] is not None)
+            if home_condition and away_condition and home_condition != away_condition:
+                if h_tot > 0 and a_tot > 0:
+                    summary_text = f"{home_lbl} {home_condition.lower()} en {h_hits}/{h_tot} · {away_lbl} {away_condition.lower()} en {a_hits}/{a_tot}"
+                elif h_tot > 0:
+                    summary_text = f"{home_lbl} {home_condition.lower()} en {h_hits}/{h_tot}"
+                elif a_tot > 0:
+                    summary_text = f"{away_lbl} {away_condition.lower()} en {a_hits}/{a_tot}"
+                else:
+                    summary_text = "Sin historial suficiente para esta métrica"
+            elif h_tot > 0 and a_tot > 0:
+                summary_text = f"Se cumplió en {h_hits} de {h_tot} de {home_lbl} y {a_hits} de {a_tot} de {away_lbl}"
+            elif h_tot > 0:
+                summary_text = f"Se cumplió en {h_hits} de {h_tot} de {home_lbl}"
+            elif a_tot > 0:
+                summary_text = f"Se cumplió en {a_hits} de {a_tot} de {away_lbl}"
+            else:
+                summary_text = "Sin historial suficiente para esta métrica"
+            home_side: Dict[str, Any] = {"team": home_lbl, "hits": h_hits, "total": h_tot, "matches": h_items}
+            away_side: Dict[str, Any] = {"team": away_lbl, "hits": a_hits, "total": a_tot, "matches": a_items}
+            if home_condition:
+                home_side["condition_label"] = home_condition
+            if away_condition:
+                away_side["condition_label"] = away_condition
+            return {
+                "metric_label": metric_label,
+                "summary_text": summary_text,
+                "home": home_side,
+                "away": away_side,
+            }
 
         picks: List[Dict[str, Any]] = []
         fav_home = p_home >= 0.5
         fav_p = _cal_nba("Moneyline", max(p_home, p_away))
         ml_mkt_ok = mkt_p_home is None or ((float(mkt_p_home) >= 0.5) == fav_home)
         ml_conf = _nba_confluence(fav_p, "home" if fav_home else "away", "Moneyline", ml_mkt_ok)
-        ml_official = fav_p >= 0.68 and ml_conf >= 64.0
+        ml_official = fav_p >= 0.68 and ml_conf >= 64.0 and not (killed_categories and "Moneyline" in killed_categories)
         ml_odd = _odd(fav_p)
-        ml_rec, ml_dots = _nba_recent(h_rec if fav_home else a_rec, lambda g: str(g.get("result", "")).upper() == "W")
+        nba_books = mkt.get("book_odds") or {}
+        ml_mkt_key = "home_win" if fav_home else "away_win"
+        ml_mkt_odd = nba_books.get(ml_mkt_key)
+        if ml_mkt_odd is None and mkt_p_home is not None:
+            p_side = float(mkt_p_home) if fav_home else (1.0 - float(mkt_p_home))
+            if 0.02 < p_side < 0.98:
+                ml_mkt_odd = 1.0 / p_side
+        ml_ev_pct = round((fav_p * float(ml_mkt_odd) - 1.0) * 100.0, 2) if (ml_mkt_odd and float(ml_mkt_odd) > 1.01) else None
+        _ml_stat = lambda g: (
+            f"Ganó {int(g.get('team_score', 0)) - int(g.get('opp_score', 0)):+d}"
+            if str(g.get("result", "")).upper() == "W"
+            else f"Perdió {int(g.get('team_score', 0)) - int(g.get('opp_score', 0)):+d}"
+        )
+        ml_rec, ml_dots = _nba_recent(
+            h_rec if fav_home else a_rec,
+            lambda g: str(g.get("result", "")).upper() == "W",
+            stat_fn=_ml_stat,
+        )
         picks.append({
             "id": "nba_ml",
             "category": "Moneyline",
             "spec": {"kind": "ml", "side": "home" if fav_home else "away"},
             "market": "Ganador (Moneyline)",
             "selection": home["short"] if fav_home else away["short"],
+            "probability": round(fav_p, 4),
+            "raw_probability": raw_nba_map.get(("Moneyline", round(fav_p, 6)), round(fav_p, 4)),
             "probability_pct": f"{fav_p * 100:.1f}%",
             "fair_odd": ml_odd,
+            "market_odd": round(float(ml_mkt_odd), 2) if (ml_mkt_odd and float(ml_mkt_odd) > 1.01) else None,
+            "ev_pct": ml_ev_pct,
+            "bookmaker_source": mkt.get("provider") if ml_mkt_odd else None,
             "american_odd": _american_odd(fav_p),
             "pick_profile": _classify_profile(ml_odd),
             "confluence_score": ml_conf,
-            "is_official": ml_official,
-            "confidence_label": "Alta" if fav_p >= 0.73 else ("Media-Alta" if ml_official else "Radar"),
+            "is_official": ml_official and fav_p >= MIN_PUBLISHED_PROB,
+            "published": ml_official and fav_p >= MIN_PUBLISHED_PROB,
+            "confidence_label": (
+                platt_calibrator.confidence_tier(
+                    "nba",
+                    "Moneyline",
+                    fav_p,
+                    is_shadow=not (ml_official and fav_p >= MIN_PUBLISHED_PROB),
+                )
+                if platt_calibrator is not None
+                else calibrated_confidence_tier(
+                    fav_p,
+                    is_shadow=not (ml_official and fav_p >= MIN_PUBLISHED_PROB),
+                )
+            ),
             "trend_dots": ml_dots or None,
             "trend_label": f"{sum(ml_dots)}/{len(ml_dots)} recientes" if ml_dots else None,
             "recent_matches": ml_rec,
+            "team_comparison": _nba_team_comparison(
+                f"Ganador {home_lbl if fav_home else away_lbl}",
+                (lambda g: str(g.get("result", "")).upper() == "W") if fav_home else (lambda g: str(g.get("result", "")).upper() == "L"),
+                (lambda g: str(g.get("result", "")).upper() == "L") if fav_home else (lambda g: str(g.get("result", "")).upper() == "W"),
+                stat_fn=_ml_stat,
+                home_condition="Ganó" if fav_home else "Perdió",
+                away_condition="Perdió" if fav_home else "Ganó",
+            ),
             "score": fav_p,
         })
 
@@ -232,9 +369,14 @@ class NBAEngine:
         sp_conf = _nba_confluence(sp_p, "home" if sp_sel_home else "away", "Hándicap", True)
         sp_official = sp_p >= 0.70 and abs(eff_margin) >= 2.5 and sp_conf >= 64.0
         sp_odd = _odd(sp_p)
+        _sp_stat = lambda g, v=sp_val: (
+            f"Margen {int(g.get('team_score', 0)) - int(g.get('opp_score', 0)):+d} "
+            f"({'cubre' if (int(g.get('team_score', 0)) - int(g.get('opp_score', 0)) + v) > 0 else 'no cubre'})"
+        )
         sp_rec, sp_dots = _nba_recent(
             h_rec if sp_sel_home else a_rec,
             lambda g: (int(g.get("team_score", 0)) - int(g.get("opp_score", 0)) + sp_val) > 0,
+            stat_fn=_sp_stat,
         )
         picks.append({
             "id": "nba_spread",
@@ -247,11 +389,20 @@ class NBAEngine:
             "american_odd": _american_odd(sp_p),
             "pick_profile": _classify_profile(sp_odd),
             "confluence_score": sp_conf,
-            "is_official": sp_official,
-            "confidence_label": "Alta" if sp_p >= 0.74 else ("Media-Alta" if sp_official else "Radar"),
+            "is_official": False,
+            "published": False,
+            "confidence_label": "Sombra" if sp_official else "Radar",
             "trend_dots": sp_dots or None,
             "trend_label": f"{sum(sp_dots)}/{len(sp_dots)} recientes" if sp_dots else None,
             "recent_matches": sp_rec,
+            "team_comparison": _nba_team_comparison(
+                f"Hándicap {sp_val:+.1f}",
+                lambda g: (int(g.get("team_score", 0)) - int(g.get("opp_score", 0)) + sp_val) > 0,
+                lambda g: (int(g.get("team_score", 0)) - int(g.get("opp_score", 0)) + (-sp_val)) > 0,
+                stat_fn=lambda g: f"Margen {int(g.get('team_score', 0)) - int(g.get('opp_score', 0)):+d}",
+                home_condition=f"Cubrió {sp_val:+.1f}" if sp_sel_home else f"No cubrió {-sp_val:+.1f}",
+                away_condition=f"No cubrió {-sp_val:+.1f}" if sp_sel_home else f"Cubrió {sp_val:+.1f}",
+            ),
             "score": sp_p,
         })
 
@@ -276,11 +427,18 @@ class NBAEngine:
             "american_odd": _american_odd(ot_p),
             "pick_profile": _classify_profile(tot_odd),
             "confluence_score": tot_conf,
-            "is_official": tot_official,
-            "confidence_label": "Alta" if ot_p >= 0.74 else ("Media-Alta" if tot_official else "Radar"),
+            "is_official": False,
+            "published": False,
+            "confidence_label": "Sombra" if tot_official else "Radar",
             "trend_dots": tot_dots or None,
             "trend_label": f"{sum(tot_dots)}/{len(tot_dots)} recientes" if tot_dots else None,
             "recent_matches": tot_rec,
+            "team_comparison": _nba_team_comparison(
+                f"Total {total_line} pts",
+                lambda g: (int(g.get("total", 0)) > total_line) if p_over >= 0.5 else (int(g.get("total", 0)) < total_line),
+                lambda g: (int(g.get("total", 0)) > total_line) if p_over >= 0.5 else (int(g.get("total", 0)) < total_line),
+                stat_fn=lambda g: f"{int(g.get('total', 0))} pts",
+            ),
             "score": ot_p,
         })
 
@@ -291,6 +449,18 @@ class NBAEngine:
             conf_1h = _nba_confluence(p_1h_ml, "home" if fav_home_1h else "away", "1ra Mitad", ml_mkt_ok)
             if p_1h_ml >= 0.68 and conf_1h >= 66.0 and ml_mkt_ok:
                 odd_1h = _odd(p_1h_ml)
+                ev_1h_win = lambda g: None if (g.get("team_1h_score") is None or g.get("opp_1h_score") is None) else (int(g["team_1h_score"]) > int(g["opp_1h_score"]))
+                ev_1h_loss = lambda g: None if (g.get("team_1h_score") is None or g.get("opp_1h_score") is None) else (int(g["team_1h_score"]) < int(g["opp_1h_score"]))
+                _stat_1h = lambda g: (
+                    f"1H: {int(g['team_1h_score'])}-{int(g['opp_1h_score'])}"
+                    if (g.get("team_1h_score") is not None and g.get("opp_1h_score") is not None)
+                    else "Sin dato 1H"
+                )
+                rec_1h, dots_1h = _nba_recent(
+                    h_rec if fav_home_1h else a_rec,
+                    ev_1h_win,
+                    stat_fn=_stat_1h,
+                )
                 picks.append({
                     "id": "nba_1h_ml",
                     "category": "1ra Mitad",
@@ -302,17 +472,37 @@ class NBAEngine:
                     "american_odd": _american_odd(p_1h_ml),
                     "pick_profile": _classify_profile(odd_1h),
                     "confluence_score": conf_1h,
-                    "is_official": True,
-                    "confidence_label": "Alta" if p_1h_ml >= 0.74 else "Media-Alta",
-                    "trend_dots": ml_dots or None,
-                    "trend_label": f"{sum(ml_dots)}/{len(ml_dots)} recientes" if ml_dots else None,
-                    "recent_matches": ml_rec,
+                    "is_official": False,
+                    "published": False,
+                    "confidence_label": "Sombra",
+                    "trend_dots": dots_1h or None,
+                    "trend_label": f"{sum(dots_1h)}/{len(dots_1h)} recientes" if dots_1h else None,
+                    "recent_matches": rec_1h,
+                    "team_comparison": _nba_team_comparison(
+                        f"1H {home_lbl if fav_home_1h else away_lbl}",
+                        ev_1h_win if fav_home_1h else ev_1h_loss,
+                        ev_1h_loss if fav_home_1h else ev_1h_win,
+                        stat_fn=_stat_1h,
+                        home_condition="Ganó 1H" if fav_home_1h else "Perdió 1H",
+                        away_condition="Perdió 1H" if fav_home_1h else "Ganó 1H",
+                    ),
                     "score": p_1h_ml,
                 })
 
         picks.sort(key=lambda p: (1 if p["is_official"] else 0, p["confluence_score"], p["score"]), reverse=True)
         for p in picks:
             p["probability"] = round(p.pop("score"), 4)
+            if is_shadow_pick("nba", str(p.get("category") or ""), float(p["probability"])):
+                p["is_official"] = False
+                p["published"] = False
+            else:
+                p.setdefault("published", bool(p.get("is_official")))
+            if nba_reg_tag:
+                p["evidence_tags"] = [nba_reg_tag]
+            tc = p.get("team_comparison")
+            if tc:
+                p["home_recent_matches"] = (tc.get("home") or {}).get("matches") or []
+                p["away_recent_matches"] = (tc.get("away") or {}).get("matches") or []
 
         return {
             "projected_score": {"home": round(proj_h, 1), "away": round(proj_a, 1), "total": round(eff_total, 1)},

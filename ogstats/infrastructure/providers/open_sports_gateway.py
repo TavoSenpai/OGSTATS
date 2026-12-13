@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+import os
+import re
 import ssl
 import time
 from datetime import datetime, date, timedelta, timezone
@@ -9,7 +11,7 @@ from typing import Dict, Any, List, Optional, Tuple
 import httpx
 
 from ogstats.core.config import settings, LEAGUE_CATALOG, get_current_local_date, LeagueMetadata
-from ogstats.core.espn import espn_get, ESPN_BROWSER_HEADERS
+from ogstats.core.espn import espn_get, ESPN_BROWSER_HEADERS, extract_espn_logo, get_league_logo_url
 from ogstats.core.timezone import canonical_tz_name, user_today, utc_iso_to_user_date
 from ogstats.domain.entities import (
     MatchFixture,
@@ -389,6 +391,23 @@ class OpenSportsGateway:
             return 100.0 / (v + 100.0)
         return abs(v) / (abs(v) + 100.0)
 
+    @staticmethod
+    def _american_to_decimal(odds_val: Any) -> Optional[float]:
+        if odds_val is None:
+            return None
+        s = str(odds_val).strip().upper()
+        if s == "EVEN":
+            return 2.0
+        try:
+            v = float(s)
+        except ValueError:
+            return None
+        if v == 0:
+            return None
+        if v > 0:
+            return round(1.0 + (v / 100.0), 4)
+        return round(1.0 + (100.0 / abs(v)), 4)
+
     @classmethod
     def _parse_market_odds(cls, comp: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         odds_list = comp.get("odds") or []
@@ -398,12 +417,23 @@ class OpenSportsGateway:
         out: Dict[str, Any] = {
             "provider": (od.get("provider") or {}).get("displayName") or "Mercado",
         }
+        book_odds: Dict[str, float] = {}
         ml = od.get("moneyline") or {}
-        ph = cls._american_to_prob(((ml.get("home") or {}).get("close") or {}).get("odds"))
-        pa = cls._american_to_prob(((ml.get("away") or {}).get("close") or {}).get("odds"))
-        pd_val = cls._american_to_prob(((ml.get("draw") or {}).get("close") or {}).get("odds"))
-        if pd_val is None:
-            pd_val = cls._american_to_prob((od.get("drawOdds") or {}).get("moneyLine"))
+        h_raw = ((ml.get("home") or {}).get("close") or {}).get("odds")
+        a_raw = ((ml.get("away") or {}).get("close") or {}).get("odds")
+        d_raw = ((ml.get("draw") or {}).get("close") or {}).get("odds") or (od.get("drawOdds") or {}).get("moneyLine")
+        ph = cls._american_to_prob(h_raw)
+        pa = cls._american_to_prob(a_raw)
+        pd_val = cls._american_to_prob(d_raw)
+        dh = cls._american_to_decimal(h_raw)
+        da = cls._american_to_decimal(a_raw)
+        dd = cls._american_to_decimal(d_raw)
+        if dh and dh > 1.01:
+            book_odds["home_win"] = dh
+        if da and da > 1.01:
+            book_odds["away_win"] = da
+        if dd and dd > 1.01:
+            book_odds["draw"] = dd
         if ph and pa and pd_val:
             tot_p = ph + pa + pd_val
             out["home_win"] = round(ph / tot_p, 4)
@@ -413,16 +443,141 @@ class OpenSportsGateway:
         tot_obj = od.get("total") or {}
         over_close = (tot_obj.get("over") or {}).get("close") or {}
         under_close = (tot_obj.get("under") or {}).get("close") or {}
-        line_str = str(over_close.get("line") or "")
-        if "2.5" in line_str or od.get("overUnder") == 2.5:
-            po = cls._american_to_prob(over_close.get("odds"))
-            pu = cls._american_to_prob(under_close.get("odds"))
-            if po and pu:
-                s_ou = po + pu
-                out["over_2_5"] = round(po / s_ou, 4)
-                out["under_2_5"] = round(pu / s_ou, 4)
+        line_str = str(over_close.get("line") or od.get("overUnder") or "")
+        for tag, key_o, key_u in (
+            ("1.5", "over_1_5", "under_1_5"),
+            ("2.5", "over_2_5", "under_2_5"),
+            ("3.5", "over_3_5", "under_3_5"),
+        ):
+            if tag in line_str:
+                po = cls._american_to_prob(over_close.get("odds"))
+                pu = cls._american_to_prob(under_close.get("odds"))
+                do = cls._american_to_decimal(over_close.get("odds"))
+                du = cls._american_to_decimal(under_close.get("odds"))
+                if do and do > 1.01:
+                    book_odds[key_o] = do
+                if du and du > 1.01:
+                    book_odds[key_u] = du
+                if po and pu:
+                    s_ou = po + pu
+                    out[key_o] = round(po / s_ou, 4)
+                    out[key_u] = round(pu / s_ou, 4)
+                break
 
+        if book_odds:
+            out["book_odds"] = book_odds
         return out if len(out) > 1 else None
+
+    THE_ODDS_API_SPORT_MAP: Dict[str, str] = {
+        "PL": "soccer_epl",
+        "PD": "soccer_spain_la_liga",
+        "SA": "soccer_italy_serie_a",
+        "BL1": "soccer_germany_bundesliga",
+        "FL1": "soccer_france_ligue_one",
+        "CL": "soccer_uefa_champs_league",
+        "EL": "soccer_uefa_europa_league",
+        "DED": "soccer_netherlands_eredivisie",
+        "PPL": "soccer_portugal_primeira_liga",
+        "MX": "soccer_mexico_ligamx",
+        "NBA": "basketball_nba",
+    }
+
+    @staticmethod
+    def parse_the_odds_api_events(events: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Dict[str, Any]]:
+        """Normalizes The Odds API v4 events into {(home_norm, away_norm): market_odds_dict}."""
+        def _norm(name: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+        parsed: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for ev in events or []:
+            h_name = str(ev.get("home_team") or "")
+            a_name = str(ev.get("away_team") or "")
+            if not h_name or not a_name:
+                continue
+            best_h = best_d = best_a = 0.0
+            best_o25 = best_u25 = 0.0
+            best_book = "TheOddsAPI"
+            for bm in ev.get("bookmakers") or []:
+                bm_title = str(bm.get("title") or bm.get("key") or "Book")
+                for mkt in bm.get("markets") or []:
+                    mkey = mkt.get("key")
+                    outcomes = mkt.get("outcomes") or []
+                    if mkey == "h2h":
+                        for oc in outcomes:
+                            nm = str(oc.get("name") or "")
+                            pr = float(oc.get("price") or 0.0)
+                            if pr <= 1.01:
+                                continue
+                            if _norm(nm) == _norm(h_name) and pr > best_h:
+                                best_h, best_book = pr, bm_title
+                            elif _norm(nm) == _norm(a_name) and pr > best_a:
+                                best_a = pr
+                            elif nm.lower() in ("draw", "tie", "empate") and pr > best_d:
+                                best_d = pr
+                    elif mkey == "totals":
+                        for oc in outcomes:
+                            pt = oc.get("point")
+                            pr = float(oc.get("price") or 0.0)
+                            nm = str(oc.get("name") or "").lower()
+                            if pt == 2.5 and pr > 1.01:
+                                if nm == "over" and pr > best_o25:
+                                    best_o25 = pr
+                                elif nm == "under" and pr > best_u25:
+                                    best_u25 = pr
+
+            out: Dict[str, Any] = {"provider": best_book}
+            book_odds: Dict[str, float] = {}
+            if best_h > 1.01 and best_a > 1.01:
+                book_odds["home_win"] = round(best_h, 3)
+                book_odds["away_win"] = round(best_a, 3)
+                if best_d > 1.01:
+                    book_odds["draw"] = round(best_d, 3)
+                    inv_sum = (1.0 / best_h) + (1.0 / best_d) + (1.0 / best_a)
+                    out["home_win"] = round((1.0 / best_h) / inv_sum, 4)
+                    out["draw"] = round((1.0 / best_d) / inv_sum, 4)
+                    out["away_win"] = round((1.0 / best_a) / inv_sum, 4)
+                else:
+                    inv_sum = (1.0 / best_h) + (1.0 / best_a)
+                    out["home_win"] = round((1.0 / best_h) / inv_sum, 4)
+                    out["away_win"] = round((1.0 / best_a) / inv_sum, 4)
+            if best_o25 > 1.01 and best_u25 > 1.01:
+                book_odds["over_2_5"] = round(best_o25, 3)
+                book_odds["under_2_5"] = round(best_u25, 3)
+                inv_ou = (1.0 / best_o25) + (1.0 / best_u25)
+                out["over_2_5"] = round((1.0 / best_o25) / inv_ou, 4)
+                out["under_2_5"] = round((1.0 / best_u25) / inv_ou, 4)
+            if book_odds:
+                out["book_odds"] = book_odds
+                parsed[(_norm(h_name), _norm(a_name))] = out
+        return parsed
+
+    async def _fetch_the_odds_api_league(
+        self, client: httpx.AsyncClient, league_code: str
+    ) -> Dict[Tuple[str, str], Dict[str, Any]]:
+        """Optional The Odds API v4 adapter (30-min disk cache TTL; no-op if ODDS_API_KEY is unset)."""
+        api_key = (os.getenv("ODDS_API_KEY") or "").strip()
+        sport_key = self.THE_ODDS_API_SPORT_MAP.get((league_code or "").upper())
+        if not api_key or not sport_key:
+            return {}
+        cache_key = f"the_odds_api:{sport_key}"
+        fresh = self._disk_cache.get_fresh(cache_key, max_age_sec=1800.0)
+        if isinstance(fresh, list):
+            return self.parse_the_odds_api_events(fresh)
+        url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds"
+        try:
+            resp = await client.get(
+                url,
+                params={"apiKey": api_key, "regions": "eu,us", "markets": "h2h,totals", "oddsFormat": "decimal"},
+                timeout=8.0,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, list):
+                    self._disk_cache.set(cache_key, data)
+                    return self.parse_the_odds_api_events(data)
+        except Exception:
+            pass
+        return {}
 
     async def _fetch_espn_scoreboard_day(
         self, client: httpx.AsyncClient, code: str, slug: str, yyyymmdd: str
@@ -507,6 +662,7 @@ class OpenSportsGateway:
             "SCHEDULED": "pre",
             "TIMED": "pre",
         }
+        is_exact_past_day = max_date is not None and min_date == max_date and min_date < today_user
         fixtures: List[MatchFixture] = []
         for m in raw_matches:
             utc_dt = str(m.get("utcDate") or "")
@@ -518,7 +674,10 @@ class OpenSportsGateway:
             if not st:
                 continue
             if st == "post":
-                if not (include_finished_today and local_d == today_user):
+                allow_post = (include_finished_today and local_d == today_user) or (
+                    is_exact_past_day and local_d == min_date
+                )
+                if not allow_post:
                     continue
             if local_d < min_date:
                 continue
@@ -575,6 +734,9 @@ class OpenSportsGateway:
                     away_team=a_name,
                     home_short=h_short,
                     away_short=a_short,
+                    home_logo=extract_espn_logo(h_obj),
+                    away_logo=extract_espn_logo(a_obj),
+                    league_logo=extract_espn_logo(m.get("competition")) or get_league_logo_url(code),
                     live_state=live_obj,
                 )
             )
@@ -607,9 +769,12 @@ class OpenSportsGateway:
         tz_key = canonical_tz_name(tz)
         today_user = user_today(tz_key)
         min_date = from_date or today_user
-        max_date = to_date if (to_date and to_date >= min_date) else None
+        if to_date is not None and to_date < min_date:
+            raise ValueError("Rango de fechas inválido: to_date no puede ser menor que from_date.")
+        max_date = to_date
+        is_exact_past_day = max_date is not None and min_date == max_date and min_date < today_user
         cache_key = (
-            f"fixtures_v28:{code}:{tz_key}:{min_date.isoformat()}:"
+            f"fixtures_v29:{code}:{tz_key}:{min_date.isoformat()}:"
             f"{max_date.isoformat() if max_date else 'open'}:{int(include_extended_scan)}:{int(include_finished_today)}"
         )
         cached = self._get_cached(cache_key)
@@ -655,7 +820,10 @@ class OpenSportsGateway:
                                 local_d = utc_iso_to_user_date(iso_dt, tz_key)
                                 state = ev.get("status", {}).get("type", {}).get("state", "pre")
                                 if state == "post":
-                                    if not (include_finished_today and local_d == today_user):
+                                    allow_post = (include_finished_today and local_d == today_user) or (
+                                        is_exact_past_day and local_d == min_date
+                                    )
+                                    if not allow_post:
                                         continue
                                 elif state not in ("pre", "in"):
                                     continue
@@ -694,6 +862,7 @@ class OpenSportsGateway:
                             pair[1].get("date", ""),
                         )
                     )
+                    the_odds_map = await self._fetch_the_odds_api_league(client, code)
                     fixtures: List[MatchFixture] = []
                     has_live_game = False
                     official_refs = await self._get_official_referees_map(client, code, meta, min_date, max_date)
@@ -718,6 +887,22 @@ class OpenSportsGateway:
                         h_form = str(home_c.get("form") or "").strip() or None
                         a_form = str(away_c.get("form") or "").strip() or None
                         mkt_odds = self._parse_market_odds(comp)
+                        if the_odds_map:
+                            hk = re.sub(r"[^a-z0-9]", "", h_name.lower())
+                            ak = re.sub(r"[^a-z0-9]", "", a_name.lower())
+                            toa = the_odds_map.get((hk, ak))
+                            if toa is None:
+                                for (th, ta), tv in the_odds_map.items():
+                                    if (hk in th or th in hk) and (ak in ta or ta in ak):
+                                        toa = tv
+                                        break
+                            if toa:
+                                if not mkt_odds:
+                                    mkt_odds = dict(toa)
+                                else:
+                                    merged_books = dict(mkt_odds.get("book_odds") or {})
+                                    merged_books.update(toa.get("book_odds") or {})
+                                    mkt_odds = {**mkt_odds, **toa, "book_odds": merged_books}
 
                         venue_name = (comp.get("venue") or {}).get("fullName")
                         time_valid = bool(comp.get("timeValid", True))
@@ -785,6 +970,9 @@ class OpenSportsGateway:
                                 away_team_id=a_id,
                                 home_short=h_short,
                                 away_short=a_short,
+                                home_logo=extract_espn_logo(h_team),
+                                away_logo=extract_espn_logo(a_team),
+                                league_logo=get_league_logo_url(code),
                                 home_record_summary=h_rec,
                                 away_record_summary=a_rec,
                                 home_form=h_form,
@@ -1095,12 +1283,12 @@ class OpenSportsGateway:
         espn_slug: str,
         event_id: str,
     ) -> Dict[str, Any]:
-        """Fetches & SQLite-caches corners, cards, and player SOT/goals for a completed match."""
+        """Fetches & SQLite-caches full boxscore stats & 1T score for a completed match."""
         if not event_id:
             return {}
         if event_id in self._boxscore_stats_cache:
             return self._boxscore_stats_cache[event_id]
-        disk_key = f"espn_box:{event_id}"
+        disk_key = f"espn_box_v2:{event_id}"
         cached = self._disk_cache.get_fresh(disk_key, max_age_sec=7 * 86400.0)
         if cached is not None:
             self._boxscore_stats_cache[event_id] = cached
@@ -1108,9 +1296,32 @@ class OpenSportsGateway:
 
         out: Dict[str, Any] = {}
         try:
-            resp = await espn_get(client, f"{ESPN_SITE_PATH}/{espn_slug}/summary?event={event_id}", sem=sem)
-            if resp is not None and resp.status_code == 200:
-                data = resp.json()
+            data: Optional[Dict[str, Any]] = None
+            slugs_to_try = list(dict.fromkeys([s for s in (espn_slug, "all") if s]))
+            for slug in slugs_to_try:
+                resp = await espn_get(client, f"{ESPN_SITE_PATH}/{slug}/summary?event={event_id}", sem=sem)
+                if resp is not None and resp.status_code == 200:
+                    cand = resp.json()
+                    if isinstance(cand, dict) and (cand.get("header") or cand.get("boxscore")):
+                        data = cand
+                        break
+            if data:
+                comp = ((data.get("header") or {}).get("competitions") or [{}])[0]
+                competitors = comp.get("competitors") or []
+                home_c = next((c for c in competitors if c.get("homeAway") == "home"), competitors[0] if competitors else {})
+                away_c = next((c for c in competitors if c.get("homeAway") == "away"), competitors[1] if len(competitors) > 1 else {})
+                home_t = home_c.get("team") or {}
+                away_t = away_c.get("team") or {}
+                out["home_team"] = str(home_t.get("shortDisplayName") or home_t.get("displayName") or "Local")
+                out["away_team"] = str(away_t.get("shortDisplayName") or away_t.get("displayName") or "Visita")
+                out["date"] = str(comp.get("date") or "")[:10]
+                league_hdr = (data.get("header") or {}).get("league") or {}
+                out["competition"] = str(league_hdr.get("abbreviation") or league_hdr.get("name") or "")
+                try:
+                    out["ft_score"] = f"{int(float(home_c.get('score') or 0))}-{int(float(away_c.get('score') or 0))}"
+                except (TypeError, ValueError):
+                    pass
+
                 teams = (data.get("boxscore") or {}).get("teams") or []
                 if teams:
                     def _tstat(t_obj: Dict[str, Any], name: str) -> float:
@@ -1122,10 +1333,22 @@ class OpenSportsGateway:
                                     return 0.0
                         return 0.0
 
-                    corners = int(round(sum(_tstat(t, "wonCorners") for t in teams)))
-                    cards = int(round(sum(_tstat(t, "yellowCards") + _tstat(t, "redCards") for t in teams)))
-                    out["corners"] = corners
-                    out["cards"] = cards
+                    h_id = str(home_t.get("id") or "")
+                    h_b = next((t for t in teams if t.get("homeAway") == "home" or (h_id and str((t.get("team") or {}).get("id") or "") == h_id)), teams[0])
+                    a_b = next((t for t in teams if t is not h_b), teams[1] if len(teams) > 1 else teams[0])
+
+                    h_corn, a_corn = int(round(_tstat(h_b, "wonCorners"))), int(round(_tstat(a_b, "wonCorners")))
+                    h_yel, a_yel = int(round(_tstat(h_b, "yellowCards"))), int(round(_tstat(a_b, "yellowCards")))
+                    h_red, a_red = int(round(_tstat(h_b, "redCards"))), int(round(_tstat(a_b, "redCards")))
+
+                    out["corners"] = h_corn + a_corn
+                    out["cards"] = h_yel + a_yel + h_red + a_red
+                    out["corners_split"] = {"home": h_corn, "away": a_corn}
+                    out["yellow_cards"] = {"home": h_yel, "away": a_yel}
+                    out["red_cards"] = {"home": h_red, "away": a_red}
+                    out["possession"] = {"home": int(round(_tstat(h_b, "possessionPct"))), "away": int(round(_tstat(a_b, "possessionPct")))}
+                    out["shots"] = {"home": int(round(_tstat(h_b, "totalShots"))), "away": int(round(_tstat(a_b, "totalShots")))}
+                    out["sot"] = {"home": int(round(_tstat(h_b, "shotsOnTarget"))), "away": int(round(_tstat(a_b, "shotsOnTarget")))}
 
                 players: Dict[str, Dict[str, int]] = {}
                 for side in data.get("rosters") or []:
@@ -1143,12 +1366,134 @@ class OpenSportsGateway:
                         }
                 if players:
                     out["players"] = players
+                ht_info = self._extract_ht_score_from_summary(data)
+                if ht_info is not None:
+                    out.update(ht_info)
                 if out:
                     self._disk_cache.put(disk_key, out)
                     self._boxscore_stats_cache[event_id] = out
         except Exception:
             pass
         return out
+
+    async def get_past_match_stats(
+        self,
+        event_id: str,
+        league_code: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Returns cached or live ESPN boxscore stats for a completed match."""
+        eid = str(event_id).strip()
+        lg_meta = LEAGUE_CATALOG.get((league_code or "").upper())
+        espn_slug = lg_meta.espn_slug if lg_meta is not None else "eng.1"
+        box = self._boxscore_stats_cache.get(eid) or self._disk_cache.get_fresh(
+            f"espn_box_v2:{eid}", max_age_sec=7 * 86400.0
+        )
+        if box is None and eid:
+            sem = asyncio.Semaphore(4)
+            async with httpx.AsyncClient(timeout=httpx.Timeout(7.5, connect=3.5), verify=self._ssl_ctx) as client:
+                box = await self._fetch_event_boxscore_stats(client, sem, espn_slug, eid)
+        box = box or {}
+        has_stats = bool(box.get("ft_score") or box.get("shots") or box.get("corners_split"))
+        return {
+            "match_id": eid,
+            "date": box.get("date") or "",
+            "competition": box.get("competition") or "",
+            "home_team": box.get("home_team") or "Local",
+            "away_team": box.get("away_team") or "Visita",
+            "final_score": box.get("ft_score") or None,
+            "half_time_score": box.get("ht_score") or None,
+            "possession": box.get("possession") or None,
+            "shots": box.get("shots") or None,
+            "sot": box.get("sot") or None,
+            "corners": box.get("corners_split") or None,
+            "yellow_cards": box.get("yellow_cards") or None,
+            "red_cards": box.get("red_cards") or None,
+            "available": has_stats,
+        }
+
+    @staticmethod
+    def _extract_ht_score_from_summary(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Extracts 1st-half score (ht_home_goals, ht_away_goals, ht_goals, ht_score) from ESPN summary."""
+        comp = ((data.get("header") or {}).get("competitions") or [{}])[0]
+        competitors = comp.get("competitors") or []
+        if len(competitors) >= 2:
+            home_c = next((c for c in competitors if c.get("homeAway") == "home"), competitors[0])
+            away_c = next((c for c in competitors if c.get("homeAway") == "away"), competitors[1])
+            home_id = str((home_c.get("team") or {}).get("id") or home_c.get("id") or "")
+            away_id = str((away_c.get("team") or {}).get("id") or away_c.get("id") or "")
+            try:
+                tot_ft = int(float(home_c.get("score") or 0)) + int(float(away_c.get("score") or 0))
+                if tot_ft == 0:
+                    return {"ht_home_goals": 0, "ht_away_goals": 0, "ht_goals": 0, "ht_score": "0-0"}
+            except (TypeError, ValueError):
+                pass
+            ls_h = home_c.get("linescores") or []
+            ls_a = away_c.get("linescores") or []
+            if ls_h and ls_a:
+                raw_h = ls_h[0].get("displayValue") if ls_h[0].get("displayValue") is not None else ls_h[0].get("value")
+                raw_a = ls_a[0].get("displayValue") if ls_a[0].get("displayValue") is not None else ls_a[0].get("value")
+                if raw_h is not None and raw_a is not None:
+                    try:
+                        hh, aa = int(float(raw_h)), int(float(raw_a))
+                        return {"ht_home_goals": hh, "ht_away_goals": aa, "ht_goals": hh + aa, "ht_score": f"{hh}-{aa}"}
+                    except (TypeError, ValueError):
+                        pass
+        else:
+            home_id, away_id = "", ""
+
+        key_events = data.get("keyEvents") or comp.get("details") or []
+        if not key_events:
+            return None
+        ht_total = 0
+        ht_h = 0
+        ht_a = 0
+        saw_goal = False
+        for ev in key_events:
+            if not isinstance(ev, dict):
+                continue
+            ev_type = str((ev.get("type") or {}).get("text") or "").lower()
+            is_goal = bool(ev.get("scoringPlay")) or ("goal" in ev_type and "disallowed" not in ev_type)
+            if not is_goal:
+                continue
+            saw_goal = True
+            period_num = (ev.get("period") or {}).get("number")
+            clk_obj = ev.get("clock") or {}
+            clock_str = str(clk_obj.get("displayValue") or "").strip()
+            clock_val = clk_obj.get("value")
+            in_1h = False
+            if period_num is not None:
+                in_1h = int(period_num) == 1
+            elif clock_val is not None:
+                try:
+                    in_1h = float(clock_val) <= 2700.0
+                except (TypeError, ValueError):
+                    in_1h = False
+            elif clock_str:
+                m_clk = re.match(r"^(\d+)", clock_str)
+                if m_clk:
+                    minute = int(m_clk.group(1))
+                    in_1h = minute <= 45
+            if in_1h:
+                ht_total += 1
+                ev_tid = str((ev.get("team") or {}).get("id") or "")
+                if home_id and ev_tid == home_id:
+                    ht_h += 1
+                elif away_id and ev_tid == away_id:
+                    ht_a += 1
+        if not saw_goal:
+            return None
+        res: Dict[str, Any] = {"ht_goals": ht_total}
+        if (home_id and away_id) and (ht_h + ht_a == ht_total):
+            res["ht_home_goals"] = ht_h
+            res["ht_away_goals"] = ht_a
+            res["ht_score"] = f"{ht_h}-{ht_a}"
+        return res
+
+    @classmethod
+    def _extract_ht_goals_from_summary(cls, data: Dict[str, Any]) -> Optional[int]:
+        """Legacy wrapper returning total 1st-half goals from ESPN summary."""
+        info = cls._extract_ht_score_from_summary(data)
+        return int(info["ht_goals"]) if info and "ht_goals" in info else None
 
     async def _fetch_live_h2h_history(
         self,
@@ -1193,6 +1538,7 @@ class OpenSportsGateway:
                             "team": t_name,
                             "opponent": opp_name,
                             "at_vs": "vs",
+                            "was_home": str(ev.get("atVs") or "").strip() != "@",
                             "home_goals": hg,
                             "away_goals": ag,
                             "score": ev.get("score") or f"{hg}-{ag}",
@@ -1227,6 +1573,18 @@ class OpenSportsGateway:
                             g["cards"] = b["cards"]
                         if "players" in b:
                             g["players"] = b["players"]
+                        if "ht_goals" in b:
+                            g["ht_goals"] = b["ht_goals"]
+                        if "ht_home_goals" in b and "ht_away_goals" in b:
+                            g["ht_home_goals"] = b["ht_home_goals"]
+                            g["ht_away_goals"] = b["ht_away_goals"]
+                            g["ht_score"] = b.get("ht_score") or f"{b['ht_home_goals']}-{b['ht_away_goals']}"
+                            if g.get("was_home", True):
+                                g["ht_team_goals"] = b["ht_home_goals"]
+                                g["ht_opp_goals"] = b["ht_away_goals"]
+                            else:
+                                g["ht_team_goals"] = b["ht_away_goals"]
+                                g["ht_opp_goals"] = b["ht_home_goals"]
 
                 fixture.home_recent_games = h_recent
                 fixture.away_recent_games = a_recent

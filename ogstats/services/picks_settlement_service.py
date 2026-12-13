@@ -10,7 +10,7 @@ import httpx
 
 from ogstats.core.config import LEAGUE_CATALOG
 from ogstats.core.espn import espn_get
-from ogstats.infrastructure.repositories.picks_ledger import PicksLedger
+from ogstats.infrastructure.repositories.picks_ledger import PicksLedger, compute_clv_pct
 
 SOCCER_PATH = "/apis/site/v2/sports/soccer"
 NBA_PATH = "/apis/site/v2/sports/basketball/nba"
@@ -146,6 +146,12 @@ class PicksSettlementService:
         def res(ok: bool, note: str) -> Tuple[str, str]:
             return ("won" if ok else "lost"), note
 
+        if key in ("outcome_dnb_home", "outcome_dnb_away"):
+            if hg == ag:
+                return "void", f"Empate {base} (reembolsado)"
+            won = (hg > ag) if key == "outcome_dnb_home" else (ag > hg)
+            return res(won, f"Final {base}")
+
         simple = {
             "outcome_home": hg > ag, "outcome_away": ag > hg, "outcome_1x": hg >= ag, "outcome_x2": ag >= hg,
             "goals_o15": tot > 1, "goals_u15": tot < 2,
@@ -247,6 +253,42 @@ class PicksSettlementService:
             return "void", "Mercado no verificable"
         return ("won" if ok else "lost"), note
 
+    @staticmethod
+    def _extract_closing_odd_from_summary(pick: Dict[str, Any], data: Dict[str, Any]) -> Optional[float]:
+        """Extracts decimal closing odd from ESPN pickcenter / odds when available."""
+        pk_key = str(pick.get("pick_key") or "")
+        pc_list = data.get("pickcenter") or data.get("odds") or []
+        if not pc_list or not isinstance(pc_list, list):
+            return None
+        pc = pc_list[0] if isinstance(pc_list[0], dict) else {}
+
+        def _ml_to_dec(ml: Any) -> Optional[float]:
+            if ml is None:
+                return None
+            try:
+                v = float(ml)
+            except (TypeError, ValueError):
+                return None
+            if v >= 100:
+                return round(1.0 + v / 100.0, 4)
+            if v <= -100:
+                return round(1.0 + 100.0 / abs(v), 4)
+            return None
+
+        if pk_key in ("outcome_home", "nba_ml"):
+            spec = pick.get("spec")
+            side = "home"
+            if isinstance(spec, str) and '"away"' in spec:
+                side = "away"
+            elif isinstance(spec, dict):
+                side = spec.get("side", "home")
+            t_obj = pc.get("homeTeamOdds" if side == "home" else "awayTeamOdds") or {}
+            return _ml_to_dec(t_obj.get("moneyLine"))
+        if pk_key == "outcome_away":
+            t_obj = pc.get("awayTeamOdds") or {}
+            return _ml_to_dec(t_obj.get("moneyLine"))
+        return None
+
     # ---------- orchestration ----------
     async def settle_due(self) -> Dict[str, int]:
         due = self.ledger.due_pending()
@@ -295,7 +337,9 @@ class PicksSettlementService:
                 if status == "pending":
                     counts["still_pending"] += 1
                     continue
-                self.ledger.set_result(p["id"], status, note)
+                close_odd = self._extract_closing_odd_from_summary(p, data) if p.get("closing_market_odds") is None else None
+                clv_val = compute_clv_pct(p.get("opening_market_odds"), close_odd) if close_odd is not None else None
+                self.ledger.set_result(p["id"], status, note, closing_market_odds=close_odd, clv_pct=clv_val)
                 counts[status] += 1
 
         async with httpx.AsyncClient(verify=self._ssl, timeout=8.0) as client:

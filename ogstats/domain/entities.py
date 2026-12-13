@@ -111,6 +111,9 @@ class MatchFixture(BaseModel):
     away_team_id: Optional[str] = None
     home_short: Optional[str] = None
     away_short: Optional[str] = None
+    home_logo: Optional[str] = None
+    away_logo: Optional[str] = None
+    league_logo: Optional[str] = None
     home_record_summary: Optional[str] = None
     away_record_summary: Optional[str] = None
     home_form: Optional[str] = None

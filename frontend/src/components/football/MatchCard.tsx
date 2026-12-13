@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
-  Clock,
   Flag,
   Flame,
   Radio,
@@ -15,6 +14,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EntityLogo } from "@/components/ui/EntityLogo";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProbabilityBar1X2 } from "@/components/shared/ProbabilityBar1X2";
 import { RecentMatchesAccordion } from "@/components/shared/RecentMatchesAccordion";
@@ -22,14 +22,17 @@ import { ResponsiveSheet } from "@/components/shared/ResponsiveSheet";
 import {
   formatAmericanOdd,
   formatDecimalOdd,
+  formatLocalTime,
   formatMatchup,
   formatProbability,
+  getLiveCornersCardsSummary,
 } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import type { MatchReport, PlayerPropProjection } from "@/types/api";
 
 export interface MatchCardProps {
   match: MatchReport;
+  showLeagueBadge?: boolean;
 }
 
 function FormPills({ form }: { form: string | null }) {
@@ -46,10 +49,10 @@ function FormPills({ form }: { form: string | null }) {
         const upper = char.toUpperCase();
         const color =
           upper === "W" || upper === "G"
-            ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+            ? "bg-signal-positive-soft text-signal-positive"
             : upper === "D" || upper === "E"
-              ? "bg-slate-400/20 text-slate-700 dark:text-slate-300"
-              : "bg-rose-500/20 text-rose-700 dark:text-rose-300";
+              ? "bg-signal-neutral-soft text-signal-neutral"
+              : "bg-signal-live-soft text-signal-live";
         return (
           <span
             key={idx}
@@ -82,9 +85,9 @@ function PlayerPropRow({
 
   const subStat =
     mode === "goals"
-      ? `xG ${player.goalscoring.xg.toFixed(2)} · 1er gol ${player.goalscoring.first_scorer_pct}`
+      ? `Goles esp. ${player.goalscoring.xg.toFixed(2)} · 1er gol ${player.goalscoring.first_scorer_pct}`
       : mode === "sot"
-        ? `Tiros ${player.shooting.expected_shots.toFixed(1)} · SOT ${player.shooting.expected_sot.toFixed(1)}`
+        ? `Tiros ${player.shooting.expected_shots.toFixed(1)} · TAP ${player.shooting.expected_sot.toFixed(1)}`
         : `${player.expected_minutes}' esp.`;
 
   return (
@@ -98,31 +101,45 @@ function PlayerPropRow({
         </p>
         <p className="truncate text-[11px] text-muted-foreground">{subStat}</p>
       </div>
-      <span className="shrink-0 font-bold text-teal-700 tabular-nums dark:text-teal-400">
+      <span className="shrink-0 font-mono font-bold text-primary tabular-nums">
         {mainStat}
       </span>
     </li>
   );
 }
 
-export function MatchCard({ match }: MatchCardProps) {
+export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
 
   const isLive = match.status_state === "in" && match.live_progression !== null;
   const isFinished = match.status_state === "post";
   const matchupTitle = formatMatchup(match.home_team, match.away_team);
+  const localTime = match.time_valid
+    ? (match.local_time && match.local_time.trim()) || formatLocalTime(match.date)
+    : "";
   const topPicks = match.recommended_picks.slice(0, 2);
 
   return (
     <>
       <article
         className={cn(
-          "flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-2xs transition-colors hover:border-teal-600/40",
-          isLive ? "border-rose-500/50" : "border-border"
+          "flex flex-col gap-3.5 rounded-xl border bg-card p-4 sm:p-5 shadow-2xs",
+          isLive ? "border-signal-live-border" : "border-border"
         )}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
+            {showLeagueBadge ? (
+              <Badge variant="secondary" className="gap-1 text-[11px]">
+                <EntityLogo
+                  src={match.league_logo}
+                  name={match.league_name}
+                  kind="league"
+                  size={16}
+                />
+                <span className="truncate">{match.league_name}</span>
+              </Badge>
+            ) : null}
             {isLive && match.live_progression ? (
               <Badge variant="destructive" className="gap-1 text-[11px]">
                 <Radio className="size-3 animate-pulse" />
@@ -133,17 +150,12 @@ export function MatchCard({ match }: MatchCardProps) {
               <Badge variant="secondary" className="text-[11px]">
                 Finalizado
               </Badge>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-muted-foreground tabular-nums">
-                <Clock className="size-3" />
-                {match.local_date}
-              </span>
-            )}
+            ) : null}
 
             {match.is_high_stakes ? (
               <Badge
                 variant="outline"
-                className="gap-1 border-amber-500/40 text-[10px] text-amber-700 dark:text-amber-300"
+                className="gap-1 border-signal-warning-border bg-signal-warning-soft text-[11px] text-signal-warning"
               >
                 <Flame className="size-3" />
                 Alta tensión
@@ -154,43 +166,66 @@ export function MatchCard({ match }: MatchCardProps) {
           <span className="truncate text-muted-foreground">{match.stage}</span>
         </div>
 
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5">
           <div className="min-w-0 space-y-1">
-            <p className="truncate font-heading text-sm font-bold text-foreground">
-              {match.home_team}
-            </p>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <EntityLogo
+                src={match.home_logo}
+                name={match.home_team}
+                size={20}
+              />
+              <p className="truncate font-heading text-sm font-bold text-foreground">
+                {match.home_team}
+              </p>
+            </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <FormPills form={match.team_forms.home} />
-              <span className="text-[10px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
                 ELO {Math.round(match.elo_ratings.home)}
               </span>
             </div>
           </div>
 
-          <div className="flex flex-col items-center justify-center rounded-lg bg-muted/60 px-2.5 py-1.5 text-center tabular-nums">
+          <div className="flex flex-col items-center justify-center rounded-lg bg-surface-callout px-3 py-1.5 text-center tabular-nums">
             {isLive && match.live_progression ? (
-              <span className="text-base font-extrabold text-rose-600 dark:text-rose-400">
+              <span className="font-mono text-base font-extrabold text-signal-live">
                 {match.live_progression.score.display}
               </span>
             ) : isFinished && match.final_score ? (
-              <span className="text-base font-extrabold text-foreground">
+              <span className="font-mono text-base font-extrabold text-foreground">
                 {match.final_score.display}
               </span>
             ) : (
-              <span className="text-xs font-bold text-muted-foreground">vs</span>
+              <div className="flex flex-col items-center">
+                <span className="text-xs font-bold text-muted-foreground">
+                  vs
+                </span>
+                {localTime ? (
+                  <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                    {localTime}
+                  </span>
+                ) : null}
+              </div>
             )}
-            <span className="text-[10px] text-muted-foreground">
+            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
               xG {match.prediction.expected_goals.home.toFixed(2)} -{" "}
               {match.prediction.expected_goals.away.toFixed(2)}
             </span>
           </div>
 
           <div className="min-w-0 space-y-1 text-right">
-            <p className="truncate font-heading text-sm font-bold text-foreground">
-              {match.away_team}
-            </p>
+            <div className="flex min-w-0 items-center justify-end gap-1.5">
+              <p className="truncate font-heading text-sm font-bold text-foreground">
+                {match.away_team}
+              </p>
+              <EntityLogo
+                src={match.away_logo}
+                name={match.away_team}
+                size={20}
+              />
+            </div>
             <div className="flex flex-wrap items-center justify-end gap-1.5">
-              <span className="text-[10px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
                 ELO {Math.round(match.elo_ratings.away)}
               </span>
               <FormPills form={match.team_forms.away} />
@@ -204,39 +239,64 @@ export function MatchCard({ match }: MatchCardProps) {
           awayLabel={match.short_names.away}
         />
 
-        <div className="grid grid-cols-4 gap-1.5 rounded-lg bg-muted/40 p-2 text-center text-[11px] tabular-nums">
+        <div className="grid grid-cols-4 gap-1.5 rounded-lg bg-surface-callout p-2.5 text-center text-xs tabular-nums">
           <div>
-            <p className="text-[10px] text-muted-foreground">O2.5</p>
-            <p className="font-semibold text-foreground">
+            <p className="text-[11px] text-muted-foreground">O2.5</p>
+            <p className="font-mono font-semibold text-foreground">
               {match.prediction.goals_markets.over_2_5_pct}
             </p>
           </div>
           <div>
-            <p className="text-[10px] text-muted-foreground">BTTS</p>
-            <p className="font-semibold text-foreground">
+            <p className="text-[11px] text-muted-foreground">Ambos</p>
+            <p className="font-mono font-semibold text-foreground">
               {match.prediction.goals_markets.btts_yes_pct}
             </p>
           </div>
           <div>
-            <p className="text-[10px] text-muted-foreground">Córners</p>
-            <p className="font-semibold text-foreground">
+            <p className="text-[11px] text-muted-foreground">Córners</p>
+            <p className="font-mono font-semibold text-foreground">
               {match.corners.expected.total.toFixed(1)}
             </p>
           </div>
           <div>
-            <p className="text-[10px] text-muted-foreground">Tarjetas</p>
-            <p className="font-semibold text-foreground">
+            <p className="text-[11px] text-muted-foreground">Tarjetas</p>
+            <p className="font-mono font-semibold text-foreground">
               {match.cards.expected_cards.total_cards.toFixed(1)}
             </p>
           </div>
         </div>
 
+        {isLive && match.live_progression
+          ? (() => {
+              const live = getLiveCornersCardsSummary(match.live_progression);
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs tabular-nums">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-surface-callout px-2 py-0.5 text-foreground">
+                    <Flag className="size-3 shrink-0 text-signal-info" />
+                    {live.cornersActual} ({live.cornersHome}-{live.cornersAway}) · Proy.{" "}
+                    {live.cornersProy.toFixed(1)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-surface-callout px-2 py-0.5 text-foreground">
+                    <ShieldAlert className="size-3 shrink-0 text-signal-warning" />
+                    {live.cardsActual} ({live.cardsH}-{live.cardsA}) · Proy.{" "}
+                    {live.cardsProy.toFixed(1)}
+                    {live.reds > 0 ? (
+                      <span className="ml-1 inline-flex items-center gap-0.5 text-signal-live">
+                        · {live.reds}R
+                      </span>
+                    ) : null}
+                  </span>
+                </div>
+              );
+            })()
+          : null}
+
         {isFinished && match.picks_summary ? (
-          <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs">
+          <div className="flex items-center justify-between rounded-lg border border-border/70 bg-surface-callout px-3 py-2 text-xs">
             <span className="font-medium text-foreground">
               Picks liquidados
             </span>
-            <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+            <span className="font-mono font-semibold tabular-nums text-signal-positive">
               {match.picks_summary.won}G · {match.picks_summary.lost}P
               {match.picks_summary.pending > 0
                 ? ` · ${match.picks_summary.pending} pend.`
@@ -248,21 +308,19 @@ export function MatchCard({ match }: MatchCardProps) {
             {topPicks.map((pick) => (
               <div
                 key={pick.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface-callout px-3 py-2.5 text-xs"
               >
                 <div className="min-w-0">
                   <p className="truncate font-semibold text-foreground">
                     {pick.selection}
                   </p>
-                  <p className="truncate text-[11px] text-muted-foreground">
+                  <p className="truncate text-xs text-muted-foreground">
                     {pick.market_label} · {pick.confidence_label}
                   </p>
                 </div>
-                <div className="shrink-0 text-right tabular-nums">
-                  <p className="font-bold text-teal-700 dark:text-teal-400">
-                    {pick.probability_pct}
-                  </p>
-                  <p className="text-[10px] text-muted-foreground">
+                <div className="w-28 shrink-0 text-right font-mono tabular-nums">
+                  <p className="font-bold text-primary">{pick.probability_pct}</p>
+                  <p className="text-xs text-muted-foreground">
                     {formatDecimalOdd(pick.fair_odd)} (
                     {formatAmericanOdd(pick.american_odd, pick.fair_odd)})
                   </p>
@@ -273,7 +331,7 @@ export function MatchCard({ match }: MatchCardProps) {
         ) : null}
 
         <div className="mt-auto flex items-center justify-between gap-2 pt-1">
-          <span className="truncate text-[11px] text-muted-foreground">
+          <span className="truncate text-xs text-muted-foreground">
             {match.venue ? match.venue : match.league_name}
           </span>
           <Button
@@ -291,7 +349,26 @@ export function MatchCard({ match }: MatchCardProps) {
       <ResponsiveSheet
         open={sheetOpen}
         onOpenChange={setSheetOpen}
-        title={matchupTitle}
+        title={
+          <span
+            aria-label={matchupTitle}
+            className="inline-flex min-w-0 flex-wrap items-center gap-1.5"
+          >
+            <EntityLogo
+              src={match.home_logo}
+              name={match.home_team}
+              size={20}
+            />
+            <span className="truncate">{match.home_team}</span>
+            <span className="text-xs font-normal text-muted-foreground">vs</span>
+            <span className="truncate">{match.away_team}</span>
+            <EntityLogo
+              src={match.away_logo}
+              name={match.away_team}
+              size={20}
+            />
+          </span>
+        }
         description={`${match.league_name} · ${match.local_date}${match.venue ? ` · ${match.venue}` : ""}`}
         className="sm:max-w-2xl"
       >
@@ -300,7 +377,7 @@ export function MatchCard({ match }: MatchCardProps) {
             <TabsTrigger value="picks">Picks</TabsTrigger>
             <TabsTrigger value="markets">Mercados</TabsTrigger>
             <TabsTrigger value="players">Jugadores</TabsTrigger>
-            <TabsTrigger value="context">H2H / Bajas</TabsTrigger>
+            <TabsTrigger value="context">Historial / Bajas</TabsTrigger>
           </TabsList>
 
           <TabsContent value="picks" className="mt-3 space-y-3">
@@ -329,9 +406,9 @@ export function MatchCard({ match }: MatchCardProps) {
                         {sp.probability_pct}
                       </span>
                       {sp.status === "won" ? (
-                        <CheckCircle2 className="size-4 text-emerald-500" />
+                        <CheckCircle2 className="size-4 text-signal-positive" />
                       ) : sp.status === "lost" ? (
-                        <XCircle className="size-4 text-rose-500" />
+                        <XCircle className="size-4 text-signal-live" />
                       ) : null}
                     </div>
                   </div>
@@ -354,7 +431,7 @@ export function MatchCard({ match }: MatchCardProps) {
                         </p>
                       </div>
                       <div className="text-right tabular-nums">
-                        <p className="font-bold text-teal-700 dark:text-teal-400">
+                        <p className="font-bold text-primary">
                           {pick.probability_pct}
                         </p>
                         <p className="text-[11px] text-muted-foreground">
@@ -383,8 +460,35 @@ export function MatchCard({ match }: MatchCardProps) {
                       </div>
                     ) : null}
 
-                    {pick.recent_matches && pick.recent_matches.length > 0 ? (
-                      <RecentMatchesAccordion matches={pick.recent_matches} />
+                    {(pick.recent_matches?.length ||
+                      pick.home_recent_matches?.length ||
+                      pick.away_recent_matches?.length) ? (
+                      <RecentMatchesAccordion
+                        matches={pick.recent_matches ?? []}
+                        homeMatches={
+                          pick.home_recent_matches ??
+                          pick.team_comparison?.home.matches
+                        }
+                        awayMatches={
+                          pick.away_recent_matches ??
+                          pick.team_comparison?.away.matches
+                        }
+                        homeLabel={
+                          pick.team_comparison?.home.team ??
+                          match.short_names.home
+                        }
+                        awayLabel={
+                          pick.team_comparison?.away.team ??
+                          match.short_names.away
+                        }
+                        homeCondition={
+                          pick.team_comparison?.home.condition_label
+                        }
+                        awayCondition={
+                          pick.team_comparison?.away.condition_label
+                        }
+                        leagueCode={match.league_code}
+                      />
                     ) : null}
                   </div>
                 ))}
@@ -399,7 +503,7 @@ export function MatchCard({ match }: MatchCardProps) {
           <TabsContent value="markets" className="mt-3 space-y-4 text-xs">
             <div className="space-y-2">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
-                <Target className="size-3.5 text-teal-600" />
+                <Target className="size-3.5 text-primary" />
                 Goles y Marcadores Exactos
               </h4>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -422,7 +526,9 @@ export function MatchCard({ match }: MatchCardProps) {
                   </p>
                 </div>
                 <div className="rounded-lg bg-muted/40 p-2 text-center">
-                  <p className="text-[10px] text-muted-foreground">BTTS Sí</p>
+                  <p className="text-[10px] text-muted-foreground">
+                    Ambos Marcan: Sí
+                  </p>
                   <p className="font-semibold tabular-nums">
                     {match.prediction.goals_markets.btts_yes_pct}
                   </p>
@@ -436,7 +542,7 @@ export function MatchCard({ match }: MatchCardProps) {
                       className="rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium tabular-nums"
                     >
                       {s.score}:{" "}
-                      <strong className="text-teal-700 dark:text-teal-400">
+                      <strong className="text-primary">
                         {s.percentage}
                       </strong>
                     </span>
@@ -447,56 +553,204 @@ export function MatchCard({ match }: MatchCardProps) {
 
             <div className="space-y-2">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
-                <Flag className="size-3.5 text-sky-600" />
+                <Flag className="size-3.5 text-signal-info" />
                 Córners (Esperados: {match.corners.expected.home.toFixed(1)} -{" "}
                 {match.corners.expected.away.toFixed(1)})
               </h4>
+              {isLive && match.live_progression
+                ? (() => {
+                    const live = getLiveCornersCardsSummary(
+                      match.live_progression
+                    );
+                    const pct = Math.min(
+                      100,
+                      (live.cornersActual / Math.max(live.cornersProy, 1)) * 100
+                    );
+                    return (
+                      <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/35 p-2.5">
+                        <div className="flex items-center justify-between gap-2 font-mono text-xs tabular-nums">
+                          <span className="font-semibold text-foreground">
+                            Actual {live.cornersActual} ({live.cornersHome}-
+                            {live.cornersAway})
+                          </span>
+                          <span className="text-muted-foreground">
+                            Proy. final {live.cornersProy.toFixed(1)}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-signal-info"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()
+                : null}
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {match.corners.total_lines.slice(0, 6).map((line) => (
-                  <div
-                    key={line.line}
-                    className="flex items-center justify-between rounded-lg border border-border/70 px-2.5 py-1.5 tabular-nums"
-                  >
-                    <span className="text-muted-foreground">O/U {line.line}</span>
-                    <span className="font-semibold text-foreground">
-                      {line.over_pct} / {line.under_pct}
-                    </span>
-                  </div>
-                ))}
+                {match.corners.total_lines.slice(0, 6).map((line) => {
+                  const live =
+                    isLive && match.live_progression
+                      ? getLiveCornersCardsSummary(match.live_progression)
+                      : null;
+                  const hitLive = live ? live.cornersActual > line.line : false;
+                  const projLive =
+                    !hitLive && live ? live.cornersProy > line.line : false;
+                  return (
+                    <div
+                      key={line.line}
+                      className={cn(
+                        "flex items-center justify-between rounded-lg border px-2.5 py-1.5 tabular-nums",
+                        hitLive
+                          ? "border-signal-positive-border bg-signal-positive-soft text-signal-positive"
+                          : projLive
+                            ? "border-signal-info-border bg-signal-info-soft"
+                            : "border-border/70"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          hitLive ? "font-semibold" : "text-muted-foreground"
+                        )}
+                      >
+                        O/U {line.line}
+                      </span>
+                      <span className="font-semibold text-foreground">
+                        {line.over_pct} / {line.under_pct}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
             <div className="space-y-2">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
-                <ShieldAlert className="size-3.5 text-amber-500" />
+                <ShieldAlert className="size-3.5 text-signal-warning" />
                 Tarjetas · Árbitro: {match.cards.referee.name} (
                 {match.cards.referee.strictness})
               </h4>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Esperadas: {match.cards.expected_cards.total_cards.toFixed(1)} ·
                 Prob. roja: {match.cards.expected_cards.red_card_prob_pct} ·
                 Ambos 2+: {match.cards.team_markets.both_teams_2plus_pct}
               </p>
+              {isLive && match.live_progression
+                ? (() => {
+                    const live = getLiveCornersCardsSummary(
+                      match.live_progression
+                    );
+                    const pct = Math.min(
+                      100,
+                      (live.cardsActual / Math.max(live.cardsProy, 1)) * 100
+                    );
+                    return (
+                      <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/35 p-2.5">
+                        <div className="flex items-center justify-between gap-2 font-mono text-xs tabular-nums">
+                          <span className="font-semibold text-foreground">
+                            Actual {live.cardsActual} ({live.cardsH}-
+                            {live.cardsA})
+                          </span>
+                          <span className="text-muted-foreground">
+                            Proy. final {live.cardsProy.toFixed(1)}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-signal-warning"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()
+                : null}
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {match.cards.card_lines.slice(0, 6).map((line) => (
-                  <div
-                    key={line.line}
-                    className="flex items-center justify-between rounded-lg border border-border/70 px-2.5 py-1.5 tabular-nums"
-                  >
-                    <span className="text-muted-foreground">O/U {line.line}</span>
-                    <span className="font-semibold text-foreground">
-                      {line.over_pct} / {line.under_pct}
-                    </span>
-                  </div>
-                ))}
+                {match.cards.card_lines.slice(0, 6).map((line) => {
+                  const live =
+                    isLive && match.live_progression
+                      ? getLiveCornersCardsSummary(match.live_progression)
+                      : null;
+                  const hitLive = live ? live.cardsActual > line.line : false;
+                  const projLive =
+                    !hitLive && live ? live.cardsProy > line.line : false;
+                  return (
+                    <div
+                      key={line.line}
+                      className={cn(
+                        "flex items-center justify-between rounded-lg border px-2.5 py-1.5 tabular-nums",
+                        hitLive
+                          ? "border-signal-positive-border bg-signal-positive-soft text-signal-positive"
+                          : projLive
+                            ? "border-signal-warning-border bg-signal-warning-soft"
+                            : "border-border/70"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          hitLive ? "font-semibold" : "text-muted-foreground"
+                        )}
+                      >
+                        O/U {line.line}
+                      </span>
+                      <span className="font-semibold text-foreground">
+                        {line.over_pct} / {line.under_pct}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
+              {isLive && match.live_progression
+                ? (() => {
+                    const cardEvents = (
+                      match.live_progression.events ?? []
+                    ).filter(
+                      (ev) =>
+                        ev.event_type === "YELLOW_CARD" ||
+                        ev.event_type === "RED_CARD"
+                    );
+                    if (cardEvents.length === 0) return null;
+                    return (
+                      <ul className="space-y-1 rounded-lg border border-border/60 bg-muted/25 px-2.5 py-2 text-[11px]">
+                        {cardEvents.map((ev, idx) => (
+                          <li
+                            key={`${ev.minute_display}-${ev.player_name}-${idx}`}
+                            className="flex items-center gap-2"
+                          >
+                            <span className="w-8 shrink-0 font-mono text-muted-foreground tabular-nums">
+                              {ev.minute_display}
+                            </span>
+                            <span
+                              className={cn(
+                                "size-2 shrink-0 rounded-full",
+                                ev.event_type === "RED_CARD"
+                                  ? "bg-signal-live"
+                                  : "bg-signal-warning"
+                              )}
+                            />
+                            <span className="min-w-0 truncate font-medium text-foreground">
+                              {ev.player_name}
+                            </span>
+                            <span className="shrink-0 text-muted-foreground">
+                              (
+                              {ev.team_side === "HOME"
+                                ? match.short_names.home
+                                : match.short_names.away}
+                              )
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    );
+                  })()
+                : null}
             </div>
           </TabsContent>
 
           <TabsContent value="players" className="mt-3 space-y-4 text-xs">
             <div className="space-y-1">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
-                <Activity className="size-3.5 text-teal-600" />
+                <Activity className="size-3.5 text-primary" />
                 Goleadores probables
               </h4>
               <ul className="divide-y divide-border/60 rounded-lg border border-border/70 px-3">
@@ -508,8 +762,8 @@ export function MatchCard({ match }: MatchCardProps) {
 
             <div className="space-y-1">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
-                <Target className="size-3.5 text-sky-600" />
-                Tiros a puerta (1+ SOT)
+                <Target className="size-3.5 text-signal-info" />
+                Tiros a puerta (1+ TAP)
               </h4>
               <ul className="divide-y divide-border/60 rounded-lg border border-border/70 px-3">
                 {match.player_props.top_shots_on_target.slice(0, 5).map((p) => (
@@ -520,7 +774,7 @@ export function MatchCard({ match }: MatchCardProps) {
 
             <div className="space-y-1">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
-                <AlertTriangle className="size-3.5 text-amber-500" />
+                <AlertTriangle className="size-3.5 text-signal-warning" />
                 Candidatos a tarjeta
               </h4>
               <ul className="divide-y divide-border/60 rounded-lg border border-border/70 px-3">
@@ -534,7 +788,7 @@ export function MatchCard({ match }: MatchCardProps) {
           <TabsContent value="context" className="mt-3 space-y-4 text-xs">
             <div className="space-y-2 rounded-lg border border-border p-3">
               <h4 className="font-semibold text-foreground">
-                Historial H2H ({match.h2h.matches_count} partidos)
+                Historial directo ({match.h2h.matches_count} partidos)
               </h4>
               {match.h2h.has_history ? (
                 <>
@@ -560,7 +814,9 @@ export function MatchCard({ match }: MatchCardProps) {
                       </p>
                     </div>
                     <div className="rounded bg-muted/50 p-1.5">
-                      <p className="text-[10px] text-muted-foreground">BTTS</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        Ambos Marcan
+                      </p>
                       <p className="font-semibold">
                         {formatProbability(match.h2h.btts_rate)}
                       </p>
@@ -576,11 +832,11 @@ export function MatchCard({ match }: MatchCardProps) {
 
             <div className="space-y-2 rounded-lg border border-border p-3">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
-                <Users className="size-3.5 text-rose-500" />
+                <Users className="size-3.5 text-signal-live" />
                 Impacto de Bajas (WAR)
               </h4>
               <p className="text-[11px] text-muted-foreground tabular-nums">
-                Ajuste xG: {match.short_names.home}{" "}
+                Ajuste goles esp.: {match.short_names.home}{" "}
                 {match.absences_impact.xg_deltas.xg_home_delta >= 0 ? "+" : ""}
                 {match.absences_impact.xg_deltas.xg_home_delta.toFixed(2)} ·{" "}
                 {match.short_names.away}{" "}

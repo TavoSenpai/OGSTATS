@@ -1877,9 +1877,9 @@
     const da = h2h.xg_impact.away_delta;
     const recentRowsHtml = (h2h.recent_matches || []).map((rm) => {
       const resBadge = rm.outcome_for_home === 'HOME'
-        ? `<span class="px-1.5 py-0.5 rounded text-2xs font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">Gana ${esc(m.short_names.home)}</span>`
+        ? `<span class="px-1.5 py-0.5 rounded text-2xs font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">Victoria ${esc(m.short_names.home)}</span>`
         : rm.outcome_for_home === 'AWAY'
-          ? `<span class="px-1.5 py-0.5 rounded text-2xs font-mono bg-rose-500/15 text-rose-300 border border-rose-500/25">Gana ${esc(m.short_names.away)}</span>`
+          ? `<span class="px-1.5 py-0.5 rounded text-2xs font-mono bg-rose-500/15 text-rose-300 border border-rose-500/25">Victoria ${esc(m.short_names.away)}</span>`
           : `<span class="px-1.5 py-0.5 rounded text-2xs font-mono bg-zinc-800 text-zinc-300 border border-zinc-700">Empate</span>`;
 
       return `

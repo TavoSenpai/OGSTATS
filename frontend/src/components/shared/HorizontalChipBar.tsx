@@ -24,7 +24,7 @@ export function HorizontalChipBar({
 }: HorizontalChipBarProps) {
   return (
     <div
-      role="tablist"
+      role="group"
       aria-label={ariaLabel}
       className={cn(
         "flex items-center gap-2 overflow-x-auto py-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
@@ -37,25 +37,24 @@ export function HorizontalChipBar({
           <button
             key={item.id}
             type="button"
-            role="tab"
-            aria-selected={isSelected}
+            aria-pressed={isSelected}
             disabled={item.disabled}
             onClick={() => onSelect(item.id)}
             className={cn(
-              "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45",
+              "inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-[color,background-color,border-color,transform] duration-150 select-none active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 md:min-h-9",
               isSelected
-                ? "border-teal-600 bg-teal-700 text-white shadow-xs dark:border-teal-500 dark:bg-teal-600"
-                : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+                ? "border-primary/65 bg-primary/14 text-primary"
+                : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-secondary hover:text-foreground"
             )}
           >
             <span>{item.label}</span>
             {item.badge !== undefined ? (
               <span
                 className={cn(
-                  "rounded-full px-1.5 py-0.5 text-[10px] leading-none font-semibold tabular-nums",
+                  "rounded-md px-1.5 py-0.5 font-mono text-[11px] leading-none font-semibold tabular-nums",
                   isSelected
-                    ? "bg-white/20 text-white"
-                    : "bg-muted text-muted-foreground"
+                    ? "bg-primary/20 text-primary"
+                    : "bg-secondary text-muted-foreground"
                 )}
               >
                 {item.badge}

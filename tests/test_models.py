@@ -507,6 +507,509 @@ def test_settlement_1t_1h_and_35_markets():
     assert st_tot == "won"
 
 
+def test_f7a_dnb_settlement_local_time_and_team_comparison():
+    from ogstats.core.timezone import utc_iso_to_user_time
+    from ogstats.services.picks_settlement_service import PicksSettlementService
+
+    # 1. Local time formatting
+    assert utc_iso_to_user_time("2026-12-08T20:00:00Z", "America/Mexico_City") == "14:00"
+    assert utc_iso_to_user_time("", "America/Mexico_City") == ""
+
+    # 2. DNB settlement (empate -> void) & ht_goals_o15
+    svc = PicksSettlementService(ledger=None)  # type: ignore[arg-type]
+    draw_summary = {
+        "header": {"competitions": [{
+            "status": {"type": {"name": "STATUS_FINAL", "state": "post"}},
+            "competitors": [{"id": "1", "homeAway": "home", "score": "1"}, {"id": "2", "homeAway": "away", "score": "1"}],
+        }]},
+        "keyEvents": [
+            {"type": {"text": "Goal"}, "clock": {"displayValue": "22'"}, "team": {"id": "1"}},
+            {"type": {"text": "Goal"}, "clock": {"displayValue": "39'"}, "team": {"id": "2"}},
+        ],
+    }
+    st_dnb, note_dnb = svc._grade_football({"pick_key": "outcome_dnb_home"}, draw_summary)
+    assert st_dnb == "void" and "reembolsado" in note_dnb
+    st_dnb_away, _ = svc._grade_football({"pick_key": "outcome_dnb_away"}, draw_summary)
+    assert st_dnb_away == "void"
+    st_ht15, _ = svc._grade_football({"pick_key": "ht_goals_o15"}, draw_summary)
+    assert st_ht15 == "won"
+
+    win_summary = {
+        "header": {"competitions": [{
+            "status": {"type": {"name": "STATUS_FINAL", "state": "post"}},
+            "competitors": [{"id": "1", "homeAway": "home", "score": "2"}, {"id": "2", "homeAway": "away", "score": "1"}],
+        }]},
+    }
+    assert svc._grade_football({"pick_key": "outcome_dnb_home"}, win_summary)[0] == "won"
+    assert svc._grade_football({"pick_key": "outcome_dnb_away"}, win_summary)[0] == "lost"
+
+
+def test_f8a_strict_stat_labels_and_condition_labels():
+    from ogstats.engines import PicksRecommendationEngine
+    from ogstats.engines.nba_engine import NBAEngine
+    from ogstats.infrastructure.providers.open_sports_gateway import OpenSportsGateway
+
+    # 1. Gateway HT score extraction returns per-team HT score
+    summary_ht = {
+        "header": {"competitions": [{
+            "competitors": [
+                {"id": "10", "homeAway": "home", "score": "2", "linescores": [{"value": 1}]},
+                {"id": "20", "homeAway": "away", "score": "1", "linescores": [{"value": 0}]},
+            ],
+        }]},
+    }
+    ht_info = OpenSportsGateway._extract_ht_score_from_summary(summary_ht)
+    assert ht_info == {"ht_home_goals": 1, "ht_away_goals": 0, "ht_goals": 1, "ht_score": "1-0"}
+
+    # 2. Football picks have strict stat_label & condition_label for 1X2/DNB/1T/Corners/Cards
+    picks_engine = PicksRecommendationEngine()
+    h_rec = [
+        {"date": "2026-11-20", "team": "ARS", "opponent": "T1", "home_goals": 2, "away_goals": 0, "score": "2-0", "result": "W", "corners": 11, "cards": 5, "ht_goals": 1, "ht_team_goals": 1, "ht_opp_goals": 0, "ht_score": "1-0"},
+        {"date": "2026-11-12", "team": "ARS", "opponent": "T2", "home_goals": 1, "away_goals": 1, "score": "1-1", "result": "D", "corners": 8, "cards": 4, "ht_goals": 0, "ht_team_goals": 0, "ht_opp_goals": 0, "ht_score": "0-0"},
+        {"date": "2026-11-05", "team": "ARS", "opponent": "T3", "home_goals": 3, "away_goals": 1, "score": "3-1", "result": "W", "corners": 10, "cards": 6, "ht_goals": 2, "ht_team_goals": 2, "ht_opp_goals": 0, "ht_score": "2-0"},
+    ]
+    a_rec = [
+        {"date": "2026-11-20", "team": "CHE", "opponent": "T4", "home_goals": 0, "away_goals": 2, "score": "0-2", "result": "L", "corners": 9, "cards": 5},
+    ]
+    pred = {
+        "expected_goals": {"home": 1.85, "away": 0.95, "total": 2.80},
+        "probabilities_1x2": {"home_win": 0.62, "draw": 0.24, "away_win": 0.14},
+        "goals_markets": {"over_1_5": 0.78, "over_2_5": 0.58, "under_2_5": 0.42, "over_3_5": 0.34, "under_3_5": 0.66, "btts_yes": 0.50, "btts_no": 0.50},
+        "first_half": {
+            "expected_goals": {"home": 0.85, "away": 0.35, "total": 1.20},
+            "probabilities_1x2": {"home_win": 0.48, "draw": 0.34, "away_win": 0.18, "double_chance_1x": 0.82, "double_chance_x2": 0.52},
+            "goals_markets": {"over_0_5": 0.70, "over_1_5": 0.38, "under_1_5": 0.62},
+        },
+    }
+    corners = {"expected": {"home": 6.2, "away": 4.1, "total": 10.3}, "total_lines": [{"line": 9.5, "over_prob": 0.62, "under_prob": 0.38}]}
+    cards = {"expected_cards": {"total_cards": 4.6}, "referee": {"name": "Por confirmar"}, "card_lines": [{"line": 3.5, "over_prob": 0.65, "under_prob": 0.35}]}
+    props = {"top_shots_on_target": [], "top_goalscorers": []}
+    h2h = {"has_history": False, "matches_count": 0}
+    abs_clean = {"probability_shifts_pp": {"home_win_pp": 0.0, "away_win_pp": 0.0}, "xg_deltas": {"xg_home_delta": 0.0, "xg_away_delta": 0.0}}
+
+    fb_picks = picks_engine.generate_match_picks(
+        "Arsenal", "Chelsea", "ARS", "CHE", 1840.0, 1680.0,
+        pred, corners, cards, props, h2h, abs_clean,
+        home_recent_games=h_rec, away_recent_games=a_rec,
+    )
+    assert fb_picks
+    for pk in fb_picks:
+        for rm in pk.get("recent_matches") or []:
+            assert rm.get("stat_label"), f"Missing stat_label on {pk['id']}: {rm}"
+        tc = pk.get("team_comparison") or {}
+        if pk["category"] in ("Resultado", "1er Tiempo") and pk["id"].startswith(("outcome_", "ht_outcome_")):
+            assert tc["home"].get("condition_label")
+            assert tc["away"].get("condition_label")
+            assert tc["home"]["condition_label"] != tc["away"]["condition_label"]
+
+    # 3. NBA 1H uses 1H linescores or returns hit=None + "Sin dato 1H"
+    nba = NBAEngine()
+    nba_res = nba.analyze_game(
+        {"name": "Boston", "short": "BOS", "off": 122.0, "allowed": 106.0, "home_win_pct": 0.85, "l10_win_pct": 0.80},
+        {"name": "Charlotte", "short": "CHA", "off": 106.0, "allowed": 119.0, "road_win_pct": 0.25, "l10_win_pct": 0.30},
+        league_avg=114.0,
+        home_recent_games=[
+            {"date": "2026-12-01", "team": "BOS", "opponent": "NYK", "team_score": 118, "opp_score": 105, "score": "118-105", "result": "W", "total": 223, "team_1h_score": 60, "opp_1h_score": 50},
+            {"date": "2026-11-29", "team": "BOS", "opponent": "MIA", "team_score": 110, "opp_score": 108, "score": "110-108", "result": "W", "total": 218},  # No 1H data
+        ],
+        away_recent_games=[
+            {"date": "2026-12-01", "team": "CHA", "opponent": "CLE", "team_score": 98, "opp_score": 115, "score": "98-115", "result": "L", "total": 213, "team_1h_score": 45, "opp_1h_score": 62},
+        ],
+    )
+    pk_1h = next((p for p in nba_res["picks"] if p["id"] == "nba_1h_ml"), None)
+    if pk_1h:
+        assert pk_1h["recent_matches"][0]["stat_label"] == "1H: 60-50"
+        assert pk_1h["recent_matches"][1]["stat_label"] == "Sin dato 1H"
+        assert pk_1h["recent_matches"][1]["hit"] is None
+
+
+def test_f9a_1t_blocking_ht_minute_45_and_dual_evidence():
+    from ogstats.engines import PicksRecommendationEngine
+    from ogstats.infrastructure.providers.open_sports_gateway import OpenSportsGateway
+
+    # 1. Minute 45 exact via clock.displayValue and clock.value <= 2700
+    summary_45 = {
+        "header": {"competitions": [{
+            "competitors": [
+                {"id": "10", "homeAway": "home", "score": "1"},
+                {"id": "20", "homeAway": "away", "score": "1"},
+            ],
+            "details": [
+                {"scoringPlay": True, "clock": {"displayValue": "45'"}, "team": {"id": "10"}},
+                {"scoringPlay": True, "clock": {"value": 3600}, "team": {"id": "20"}},
+            ],
+        }]},
+    }
+    ht_45 = OpenSportsGateway._extract_ht_score_from_summary(summary_45)
+    assert ht_45 == {"ht_home_goals": 1, "ht_away_goals": 0, "ht_goals": 1, "ht_score": "1-0"}
+
+    # 2. Picks engine blocks 1T picks when < 3 real 1T samples exist, and emits home/away_recent_matches
+    pe = PicksRecommendationEngine()
+    h_no_ht = [
+        {"id": "101", "date": "2026-11-20", "team": "ARS", "opponent": "T1", "home_goals": 2, "away_goals": 0, "score": "2-0", "result": "W"},
+        {"id": "102", "date": "2026-11-12", "team": "ARS", "opponent": "T2", "home_goals": 2, "away_goals": 1, "score": "2-1", "result": "W"},
+        {"id": "103", "date": "2026-11-05", "team": "ARS", "opponent": "T3", "home_goals": 1, "away_goals": 0, "score": "1-0", "result": "W"},
+    ]
+    a_no_ht = [
+        {"id": "201", "date": "2026-11-20", "team": "CHE", "opponent": "T4", "home_goals": 0, "away_goals": 2, "score": "0-2", "result": "L"},
+    ]
+    pred = {
+        "expected_goals": {"home": 1.65, "away": 0.95, "total": 2.60},
+        "probabilities_1x2": {"home_win": 0.58, "draw": 0.25, "away_win": 0.17},
+        "goals_markets": {"over_1_5": 0.74, "over_2_5": 0.55, "under_2_5": 0.45, "over_3_5": 0.31, "under_3_5": 0.69, "btts_yes": 0.48, "btts_no": 0.52},
+        "first_half": {
+            "expected_goals": {"home": 0.85, "away": 0.35, "total": 1.20},
+            "probabilities_1x2": {"home_win": 0.60, "draw": 0.25, "away_win": 0.15, "double_chance_1x": 0.85, "double_chance_x2": 0.40},
+            "goals_markets": {"over_0_5": 0.78, "over_1_5": 0.48, "under_1_5": 0.52},
+        },
+    }
+    res = pe.generate_match_picks(
+        "Arsenal", "Chelsea", "ARS", "CHE", 1840.0, 1680.0,
+        pred,
+        {"expected": {"home": 5.5, "away": 4.0, "total": 9.5}, "total_lines": []},
+        {"expected_cards": {"total_cards": 4.2}, "referee": {"name": "Por confirmar"}, "card_lines": []},
+        {"top_shots_on_target": [], "top_goalscorers": []},
+        {"has_history": False, "matches_count": 0},
+        {"probability_shifts_pp": {"home_win_pp": 0.0, "away_win_pp": 0.0}, "xg_deltas": {"xg_home_delta": 0.0, "xg_away_delta": 0.0}},
+        home_recent_games=h_no_ht, away_recent_games=a_no_ht,
+    )
+    assert res
+    assert all(pk["category"] != "1er Tiempo" for pk in res)
+    assert res[0].get("home_recent_matches") is not None and len(res[0]["home_recent_matches"]) == 3
+    assert res[0].get("away_recent_matches") is not None and len(res[0]["away_recent_matches"]) == 1
+    assert res[0]["home_recent_matches"][0]["event_id"] == "101"
+
+
+def test_f11a_full_match_priority_over_low_odd_1t():
+    from ogstats.engines import PicksRecommendationEngine
+
+    pe = PicksRecommendationEngine()
+    h_with_ht = [
+        {"id": "301", "date": "2026-11-20", "team": "MCI", "opponent": "T1", "home_goals": 3, "away_goals": 0, "score": "3-0", "result": "W", "corners": 11, "cards": 4, "ht_goals": 1, "ht_team_goals": 1, "ht_opp_goals": 0, "ht_score": "1-0"},
+        {"id": "302", "date": "2026-11-12", "team": "MCI", "opponent": "T2", "home_goals": 2, "away_goals": 1, "score": "2-1", "result": "W", "corners": 10, "cards": 5, "ht_goals": 2, "ht_team_goals": 1, "ht_opp_goals": 1, "ht_score": "1-1"},
+        {"id": "303", "date": "2026-11-05", "team": "MCI", "opponent": "T3", "home_goals": 2, "away_goals": 0, "score": "2-0", "result": "W", "corners": 12, "cards": 4, "ht_goals": 1, "ht_team_goals": 1, "ht_opp_goals": 0, "ht_score": "1-0"},
+    ]
+    a_with_ht = [
+        {"id": "401", "date": "2026-11-20", "team": "AVL", "opponent": "T4", "home_goals": 1, "away_goals": 2, "score": "1-2", "result": "L", "corners": 9, "cards": 5, "ht_goals": 1, "ht_team_goals": 0, "ht_opp_goals": 1, "ht_score": "0-1"},
+    ]
+    pred = {
+        "expected_goals": {"home": 2.05, "away": 0.90, "total": 2.95},
+        "probabilities_1x2": {"home_win": 0.65, "draw": 0.21, "away_win": 0.14},
+        "goals_markets": {"over_1_5": 0.80, "over_2_5": 0.62, "under_2_5": 0.38, "over_3_5": 0.36, "under_3_5": 0.64, "btts_yes": 0.50, "btts_no": 0.50},
+        "first_half": {
+            "expected_goals": {"home": 0.92, "away": 0.38, "total": 1.30},
+            "probabilities_1x2": {"home_win": 0.52, "draw": 0.32, "away_win": 0.16, "double_chance_1x": 0.84, "double_chance_x2": 0.48},
+            "goals_markets": {"over_0_5": 0.78, "over_1_5": 0.42, "under_1_5": 0.58},
+        },
+    }
+    res = pe.generate_match_picks(
+        "Man City", "Aston Villa", "MCI", "AVL", 1920.0, 1740.0,
+        pred,
+        {"expected": {"home": 6.4, "away": 4.2, "total": 10.6}, "total_lines": [{"line": 9.5, "over_prob": 0.64, "under_prob": 0.36}]},
+        {"expected_cards": {"total_cards": 4.4}, "referee": {"name": "Por confirmar"}, "card_lines": [{"line": 3.5, "over_prob": 0.64, "under_prob": 0.36}]},
+        {"top_shots_on_target": [], "top_goalscorers": []},
+        {"has_history": False, "matches_count": 0},
+        {"probability_shifts_pp": {"home_win_pp": 0.0, "away_win_pp": 0.0}, "xg_deltas": {"xg_home_delta": 0.0, "xg_away_delta": 0.0}},
+        home_recent_games=h_with_ht, away_recent_games=a_with_ht,
+    )
+    assert res
+    assert res[0]["category"] != "1er Tiempo"
+    for pk in res:
+        if pk["category"] == "1er Tiempo" and float(pk["fair_odd"]) < 1.55:
+            assert pk["is_official"] is False
+
+
+def test_f11b_dynamic_line_escalation_across_markets():
+    from ogstats.engines import PicksRecommendationEngine
+
+    pe = PicksRecommendationEngine()
+    h_games = [
+        {"id": "501", "date": "2026-11-20", "team": "PSG", "opponent": "T1", "home_goals": 4, "away_goals": 1, "score": "4-1", "result": "W", "corners": 12, "cards": 5, "ht_goals": 2, "ht_team_goals": 2, "ht_opp_goals": 0, "ht_score": "2-0"},
+        {"id": "502", "date": "2026-11-12", "team": "PSG", "opponent": "T2", "home_goals": 3, "away_goals": 1, "score": "3-1", "result": "W", "corners": 11, "cards": 6, "ht_goals": 2, "ht_team_goals": 1, "ht_opp_goals": 1, "ht_score": "1-1"},
+        {"id": "503", "date": "2026-11-05", "team": "PSG", "opponent": "T3", "home_goals": 3, "away_goals": 0, "score": "3-0", "result": "W", "corners": 13, "cards": 5, "ht_goals": 2, "ht_team_goals": 2, "ht_opp_goals": 0, "ht_score": "2-0"},
+    ]
+    a_games = [
+        {"id": "601", "date": "2026-11-20", "team": "LYO", "opponent": "T4", "home_goals": 2, "away_goals": 2, "score": "2-2", "result": "D", "corners": 10, "cards": 5, "ht_goals": 2, "ht_team_goals": 1, "ht_opp_goals": 1, "ht_score": "1-1"},
+    ]
+    pred = {
+        "expected_goals": {"home": 2.40, "away": 1.15, "total": 3.55},
+        "probabilities_1x2": {"home_win": 0.68, "draw": 0.19, "away_win": 0.13},
+        "goals_markets": {"over_1_5": 0.85, "over_2_5": 0.74, "under_2_5": 0.26, "over_3_5": 0.56, "under_3_5": 0.44, "btts_yes": 0.54, "btts_no": 0.46},
+        "first_half": {
+            "expected_goals": {"home": 1.15, "away": 0.45, "total": 1.60},
+            "probabilities_1x2": {"home_win": 0.56, "draw": 0.28, "away_win": 0.16, "double_chance_1x": 0.84, "double_chance_x2": 0.44},
+            "goals_markets": {"over_0_5": 0.80, "over_1_5": 0.57, "under_1_5": 0.43},
+        },
+    }
+    corners = {
+        "expected": {"home": 7.0, "away": 4.5, "total": 11.5},
+        "total_lines": [
+            {"line": 8.5, "over_prob": 0.78, "under_prob": 0.22},
+            {"line": 9.5, "over_prob": 0.68, "under_prob": 0.32},
+            {"line": 10.5, "over_prob": 0.58, "under_prob": 0.42},
+        ],
+    }
+    cards = {
+        "expected_cards": {"total_cards": 5.2},
+        "referee": {"name": "C. Turpin", "rigor_index": 1.12},
+        "card_lines": [
+            {"line": 3.5, "over_prob": 0.76, "under_prob": 0.24},
+            {"line": 4.5, "over_prob": 0.63, "under_prob": 0.37},
+        ],
+    }
+    res = pe.generate_match_picks(
+        "PSG", "Lyon", "PSG", "LYO", 1910.0, 1730.0,
+        pred, corners, cards,
+        {"top_shots_on_target": [], "top_goalscorers": []},
+        {"has_history": False, "matches_count": 0},
+        {"probability_shifts_pp": {"home_win_pp": 0.0, "away_win_pp": 0.0}, "xg_deltas": {"xg_home_delta": 0.0, "xg_away_delta": 0.0}},
+        home_recent_games=h_games, away_recent_games=a_games,
+    )
+    assert res
+    by_cat = {pk["category"]: pk for pk in res}
+    if "Goles" in by_cat:
+        assert by_cat["Goles"]["id"] in ("goals_o25", "goals_o35")
+        assert float(by_cat["Goles"]["fair_odd"]) >= 1.35
+    if "Córners" in by_cat:
+        assert by_cat["Córners"]["id"] != "corners_over_8.5"
+        assert float(by_cat["Córners"]["fair_odd"]) >= 1.42
+    if "Tarjetas" in by_cat:
+        assert by_cat["Tarjetas"]["id"] == "cards_over_4.5"
+        assert float(by_cat["Tarjetas"]["fair_odd"]) >= 1.42
+
+
+def test_f12_calibration_zscore_and_correlations():
+    import tempfile
+    from pathlib import Path
+    from ogstats.engines.statistical_guards import (
+        apply_temperature_scaling,
+        are_picks_redundant,
+        compute_cross_market_bonus,
+        compute_zscore_regression,
+    )
+    from ogstats.infrastructure.repositories.picks_ledger import PicksLedger
+
+    # 1. Temperature scaling & Z-score regression bounds
+    p_scaled = apply_temperature_scaling(0.85, 1.35)
+    assert 0.70 < p_scaled < 0.85
+    z_hot, damp_hot = compute_zscore_regression([3.0, 4.0, 3.0, 3.0, 4.0], baseline_mean=1.4, sd_floor=0.85)
+    assert z_hot >= 1.6 and 0.92 <= damp_hot < 1.0
+
+    # 2. Cross-market bonus & redundancy check
+    bonus = compute_cross_market_bonus("PL", 2.1, 0.9, 6.8, 3.9, 1.0, "outcome_home", "Resultado")
+    assert 2.0 <= bonus <= 4.5
+    assert are_picks_redundant("outcome_home", "ht_outcome_home") is True
+    assert are_picks_redundant("outcome_home", "corners_over_9.5") is False
+
+    # 3. Brier Score, Log-Loss, and overconfidence temperature in PicksLedger
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        ledger = PicksLedger(str(Path(tmpdir) / "test_f12.sqlite"))
+        picks = [
+            {"id": f"p{i}", "category": "Resultado", "market": "1X2", "selection": "Local", "probability": 0.80, "fair_odd": 1.25}
+            for i in range(20)
+        ]
+        for i in range(20):
+            ledger.record_match_picks("football", "PL", 1000 + i, "Home", "Away", "2026-11-01T15:00:00Z", [picks[i]])
+        rows = ledger.fetch("football")
+        for idx, r in enumerate(rows):
+            ledger.set_result(r["id"], "won" if idx < 11 else "lost", "Final")
+        rep = ledger.build_report("football")
+        assert rep["summary"]["brier_score"] is not None
+        assert rep["summary"]["log_loss"] is not None
+        assert rep["by_category"][0]["brier_score"] is not None
+        temps = ledger.get_calibration_temperatures("football")
+        assert "Resultado" in temps and 1.0 < temps["Resultado"] <= 1.45
+
+
+def test_f14a_espn_logo_extraction_and_optional_dto_fields():
+    from ogstats.core.espn import extract_espn_logo, get_league_logo_url
+    from ogstats.domain.entities import MatchFixture, RefereeProfile
+    from ogstats.services.match_analysis_service import MatchAnalysisService
+
+    espn_team_obj = {
+        "logos": [
+            {"href": "https://a.espncdn.com/i/teamlogos/default.png", "rel": ["full", "default"]},
+            {"href": "https://a.espncdn.com/i/teamlogos/dark-only.png", "rel": ["dark"]},
+            {"href": "https://a.espncdn.com/i/teamlogos/full-dark.png", "rel": ["full", "dark"]},
+        ]
+    }
+    assert extract_espn_logo(espn_team_obj, prefer_dark=True) == "https://a.espncdn.com/i/teamlogos/full-dark.png"
+    assert extract_espn_logo(espn_team_obj, prefer_dark=False) == "https://a.espncdn.com/i/teamlogos/default.png"
+    assert extract_espn_logo({"logo": "https://a.espncdn.com/i/teamlogos/plain.png"}) == "https://a.espncdn.com/i/teamlogos/plain.png"
+    assert extract_espn_logo({"crest": "https://crests.football-data.org/57.png"}) == "https://crests.football-data.org/57.png"
+    assert extract_espn_logo({"emblem": "https://crests.football-data.org/PL.png"}) == "https://crests.football-data.org/PL.png"
+    assert extract_espn_logo({}) is None
+    assert extract_espn_logo(None) is None
+
+    assert get_league_logo_url("PL", [{"logos": [{"href": "https://cdn/pl-dark.png", "rel": ["full", "dark"]}]}]) == "https://cdn/pl-dark.png"
+    assert get_league_logo_url("NBA") == "https://a.espncdn.com/i/teamlogos/leagues/500/nba.png"
+    assert get_league_logo_url("PL") is not None
+    assert get_league_logo_url("UNKNOWN_CODE") is None
+
+    fixture_default = MatchFixture(
+        id=9991,
+        league_code="PL",
+        utc_date="2026-12-08T20:00:00Z",
+        referee=RefereeProfile(name="Ref"),
+        home_team="Arsenal FC",
+        away_team="Chelsea FC",
+    )
+    assert fixture_default.home_logo is None
+    assert fixture_default.away_logo is None
+    assert fixture_default.league_logo is None
+
+    fixture_logos = fixture_default.model_copy(
+        update={
+            "home_logo": "https://cdn/ars.png",
+            "away_logo": "https://cdn/che.png",
+            "league_logo": "https://cdn/pl.png",
+        }
+    )
+    svc = MatchAnalysisService()
+    report = svc.build_full_match_report(fixture=fixture_logos)
+    assert report["home_logo"] == "https://cdn/ars.png"
+    assert report["away_logo"] == "https://cdn/che.png"
+    assert report["league_logo"] == "https://cdn/pl.png"
+
+
+def test_live_inplay_pick_filtering_and_overview_exclusion():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from ogstats.core.config import get_current_local_date
+    from ogstats.domain.entities import LiveMatchState, MatchFixture, RefereeProfile
+    from ogstats.engines.live_progression_engine import is_live_pick_valid
+    from ogstats.services.match_analysis_service import MatchAnalysisService
+    from ogstats.services.overview_service import OverviewService
+
+    # 1. Direct validator checks for a live 2-1 match at minute 50
+    live_prog_50 = {
+        "is_live": True,
+        "minute": 50,
+        "period": 2,
+        "phase_label": "2ª Parte",
+        "score": {"home": 2, "away": 1},
+        "live_stats": {
+            "corners_home": 6,
+            "corners_away": 4,  # 10 total corners
+            "yellow_cards_home": 2,
+            "yellow_cards_away": 2,
+            "red_cards_home": 0,
+            "red_cards_away": 0,  # 4 total cards
+        },
+    }
+    assert is_live_pick_valid({"id": "goals_o25", "category": "Goles", "selection": "Más de 2.5 Goles", "fair_odd": 1.45}, live_prog_50) is False
+    assert is_live_pick_valid({"id": "goals_u25", "category": "Goles", "selection": "Menos de 2.5 Goles", "fair_odd": 2.10}, live_prog_50) is False
+    assert is_live_pick_valid({"id": "goals_btts_yes", "category": "Goles", "market_label": "Ambos Marcan", "selection": "Ambos Equipos Marcan: Sí", "fair_odd": 1.50}, live_prog_50) is False
+    assert is_live_pick_valid({"id": "goals_btts_no", "category": "Goles", "market_label": "Ambos Marcan", "selection": "Ambos Equipos Marcan: No", "fair_odd": 2.40}, live_prog_50) is False
+    assert is_live_pick_valid({"id": "ht_goals_o05", "category": "1er Tiempo", "selection": "1T Más de 0.5 Goles", "fair_odd": 1.60}, live_prog_50) is False
+    assert is_live_pick_valid({"id": "corners_over_9.5", "category": "Córners", "selection": "Más de 9.5 Córners", "fair_odd": 1.65}, live_prog_50) is False
+    assert is_live_pick_valid({"id": "cards_under_3.5", "category": "Tarjetas", "selection": "Menos de 3.5 Tarjetas", "fair_odd": 1.80}, live_prog_50) is False
+    assert is_live_pick_valid({"id": "goals_o35", "category": "Goles", "selection": "Más de 3.5 Goles", "fair_odd": 1.55}, live_prog_50) is True
+    assert is_live_pick_valid({"id": "outcome_home", "category": "Resultado", "selection": "Victoria ARS", "fair_odd": 1.25}, live_prog_50) is False
+
+    # Late game (>= 78') blocks even open lines
+    live_prog_80 = {**live_prog_50, "minute": 80}
+    assert is_live_pick_valid({"id": "goals_o35", "category": "Goles", "selection": "Más de 3.5 Goles", "fair_odd": 1.90}, live_prog_80) is False
+
+    # 2. Full report on live 2-1 match at minute 50 must never recommend +2.5, BTTS, or 1T
+    today_iso = get_current_local_date().isoformat()
+    fixture_live = MatchFixture(
+        id=88001,
+        league_code="PL",
+        utc_date=f"{today_iso}T15:00:00Z",
+        local_date=today_iso,
+        status_state="in",
+        referee=RefereeProfile(name="Ref"),
+        home_team="Arsenal FC",
+        away_team="Chelsea FC",
+        live_state=LiveMatchState(
+            is_live=True,
+            minute=50,
+            display_clock="50'",
+            period=2,
+            phase_label="2ª Parte",
+            home_score=2,
+            away_score=1,
+            shots_home=9,
+            shots_away=6,
+            sot_home=5,
+            sot_away=3,
+            corners_home=6,
+            corners_away=4,
+            yellow_cards_home=2,
+            yellow_cards_away=2,
+        ),
+    )
+    svc = MatchAnalysisService()
+    rep50 = svc.build_full_match_report(fixture=fixture_live)
+    rec_ids_50 = {p["id"] for p in rep50["recommended_picks"]}
+    assert "goals_o25" not in rec_ids_50
+    assert "goals_u25" not in rec_ids_50
+    assert "goals_o15" not in rec_ids_50
+    assert "goals_btts_yes" not in rec_ids_50
+    assert "goals_btts_no" not in rec_ids_50
+    assert not any(pid.startswith("ht_") for pid in rec_ids_50)
+
+    # 3. OverviewService excludes live match from top_picks when no valid open pick remains
+    mock_analysis = MagicMock()
+    mock_analysis.get_league_predictions = AsyncMock(
+        return_value={
+            "matches": [
+                {
+                    "id": 88002,
+                    "league_code": "PL",
+                    "league_name": "Premier League",
+                    "home_team": "Arsenal FC",
+                    "away_team": "Chelsea FC",
+                    "date": f"{today_iso}T15:00:00Z",
+                    "local_date": today_iso,
+                    "local_time": "15:00",
+                    "time_valid": True,
+                    "status_state": "in",
+                    "elo_ratings": {"home": 1850, "away": 1750},
+                    "h2h": {"has_history": False},
+                    "live_progression": live_prog_50,
+                    "recommended_picks": [
+                        {
+                            "id": "goals_o25",
+                            "category": "Goles",
+                            "market_label": "Total de Goles",
+                            "selection": "Más de 2.5 Goles",
+                            "probability": 0.90,
+                            "probability_pct": "90.0%",
+                            "fair_odd": 1.45,
+                            "confidence_label": "Máxima",
+                            "rationale": "Already hit",
+                            "is_official": True,
+                        },
+                        {
+                            "id": "goals_btts_yes",
+                            "category": "Goles",
+                            "market_label": "Ambos Marcan",
+                            "selection": "Ambos Equipos Marcan: Sí",
+                            "probability": 0.88,
+                            "probability_pct": "88.0%",
+                            "fair_odd": 1.50,
+                            "confidence_label": "Máxima",
+                            "rationale": "Already hit",
+                            "is_official": True,
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+    mock_analysis.gateway = MagicMock()
+    mock_analysis.gateway.get_fixtures = AsyncMock(
+        side_effect=lambda code, **kw: ([fixture_live], False, "mock") if code == "PL" else ([], False, "mock")
+    )
+    mock_nba = MagicMock()
+    mock_nba.get_games = AsyncMock(return_value={"games": [], "live_games_count": 0})
+    ov = OverviewService(mock_analysis, mock_nba)
+    ov_res = asyncio.run(ov.get_welcome_overview(tz="UTC"))
+    assert all(p["match_id"] != 88002 for p in ov_res["top_picks"])
+
+
 if __name__ == "__main__":
     test_elo_engine()
     test_goals_poisson_dixon_coles()
@@ -523,4 +1026,10 @@ if __name__ == "__main__":
     test_goals_first_half_and_35_markets()
     test_picks_multi_engine_confluence_and_odds_freedom()
     test_settlement_1t_1h_and_35_markets()
+    test_f7a_dnb_settlement_local_time_and_team_comparison()
+    test_f8a_strict_stat_labels_and_condition_labels()
+    test_f9a_1t_blocking_ht_minute_45_and_dual_evidence()
+    test_f11a_full_match_priority_over_low_odd_1t()
+    test_f11b_dynamic_line_escalation_across_markets()
+    test_f12_calibration_zscore_and_correlations()
     print("ALL QUANTITATIVE ENGINE TESTS PASSED!")

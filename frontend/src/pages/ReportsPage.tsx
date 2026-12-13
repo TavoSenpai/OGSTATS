@@ -24,13 +24,28 @@ import {
 } from "recharts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HorizontalChipBar } from "@/components/shared/HorizontalChipBar";
 import type { ChipItem } from "@/components/shared/HorizontalChipBar";
+import {
+  HeaderReveal,
+  StaggerCard,
+  StaggerGrid,
+} from "@/components/shared/MotionPrimitives";
 import { SkeletonCard } from "@/components/shared/SkeletonCard";
+import { ReportsLabSection } from "@/components/reports/ReportsLabSection";
+import { UserTrackerSection } from "@/components/reports/UserTrackerSection";
 import { getLeagues, getPicksReport } from "@/lib/apiClient";
 import {
   formatDecimalOdd,
+  formatIsoDateTime,
   formatMatchup,
   formatProbability,
 } from "@/lib/formatters";
@@ -39,6 +54,7 @@ import type { ReportAggregateRow } from "@/types/api";
 
 type SportOption = "all" | "football" | "nba";
 type DaysOption = "7" | "30" | "90" | "3650";
+type ReportView = "summary" | "lab" | "tracker";
 
 const SPORT_CHIPS: ChipItem[] = [
   { id: "all", label: "Todos" },
@@ -57,6 +73,123 @@ function toPctNumber(val: number | null | undefined): number {
   if (val == null || !Number.isFinite(val)) return 0;
   const pct = val <= 1 && val >= 0 ? val * 100 : val;
   return Number(pct.toFixed(1));
+}
+
+function formatShortChartDate(val: unknown): string {
+  const s = String(val ?? "");
+  return s.length >= 10 && s[4] === "-" ? s.slice(5, 10) : s;
+}
+
+interface TooltipPayloadEntry {
+  dataKey?: string | number;
+  value?: number | string;
+  payload?: Record<string, unknown>;
+}
+
+interface RaycastTooltipProps {
+  active?: boolean;
+  payload?: TooltipPayloadEntry[];
+  label?: string | number;
+  mode: "trend" | "aggregate";
+}
+
+function RaycastChartTooltip({
+  active,
+  payload,
+  label,
+  mode,
+}: RaycastTooltipProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const row = payload[0]?.payload ?? {};
+
+  if (mode === "trend") {
+    const won = Number(row.won ?? 0);
+    const lost = Number(row.lost ?? 0);
+    const total = won + lost;
+    const wonPct = total > 0 ? ((won / total) * 100).toFixed(1) : "0.0";
+    const lostPct = total > 0 ? ((lost / total) * 100).toFixed(1) : "0.0";
+
+    return (
+      <div className="rounded-xl border border-tooltip-border bg-tooltip-bg px-3.5 py-2.5 text-xs text-tooltip-fg shadow-xl backdrop-blur-md">
+        <p className="mb-1.5 font-mono text-xs font-semibold text-tooltip-fg tabular-nums">
+          {String(label ?? "")}
+        </p>
+        <div className="space-y-1 font-mono text-xs tabular-nums">
+          <div className="flex items-center justify-between gap-4">
+            <span className="inline-flex items-center gap-1.5 font-sans text-tooltip-muted">
+              <span className="size-2 rounded-full bg-signal-positive" />
+              Aciertos:
+            </span>
+            <span className="font-semibold text-signal-positive">
+              {won} ({wonPct}%)
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <span className="inline-flex items-center gap-1.5 font-sans text-tooltip-muted">
+              <span className="size-2 rounded-full bg-primary" />
+              Errados:
+            </span>
+            <span className="font-semibold text-primary">
+              {lost} ({lostPct}%)
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-4 border-t border-tooltip-border pt-1 text-tooltip-muted">
+            <span className="font-sans">Total evaluados:</span>
+            <span className="font-semibold text-tooltip-fg">{total} picks</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const acierto = Number(row.acierto ?? 0);
+  const esperado = Number(row.esperado ?? 0);
+  const won = Number(row.won ?? 0);
+  const lost = Number(row.lost ?? 0);
+  const total = won + lost;
+  const wonPct = total > 0 ? ((won / total) * 100).toFixed(1) : "0.0";
+  const lostPct = total > 0 ? ((lost / total) * 100).toFixed(1) : "0.0";
+
+  return (
+    <div className="rounded-xl border border-tooltip-border bg-tooltip-bg px-3.5 py-2.5 text-xs text-tooltip-fg shadow-xl backdrop-blur-md">
+      <p className="mb-1.5 font-semibold text-tooltip-fg">
+        {String(label ?? "")}
+      </p>
+      <div className="space-y-1 font-mono text-xs tabular-nums">
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 font-sans text-tooltip-muted">
+            <span className="size-2 rounded-full bg-signal-positive" />
+            Acierto real:
+          </span>
+          <span className="font-semibold text-signal-positive">
+            {acierto.toFixed(1)}%
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 font-sans text-tooltip-muted">
+            <span className="size-2 rounded-full bg-signal-neutral" />
+            Prob. esperada:
+          </span>
+          <span className="font-semibold text-tooltip-fg">
+            {esperado.toFixed(1)}%
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4 border-t border-tooltip-border pt-1 text-tooltip-muted">
+          <span className="font-sans">Balance:</span>
+          <span>
+            <span className="text-signal-positive">
+              {won} ({wonPct}%)
+            </span>{" "}
+            ·{" "}
+            <span className="text-primary">
+              {lost} ({lostPct}%)
+            </span>{" "}
+            · {total} picks
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function AggregateSection({ rows }: { rows: ReportAggregateRow[] }) {
@@ -83,16 +216,25 @@ function AggregateSection({ rows }: { rows: ReportAggregateRow[] }) {
 
   return (
     <div className="space-y-4">
-      <div className="h-56 w-full">
+      <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={chartData}
-            margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
+            margin={{ top: 8, right: 8, left: -14, bottom: 0 }}
           >
-            <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+            <CartesianGrid
+              vertical={false}
+              stroke="var(--chart-grid)"
+            />
             <XAxis
               dataKey="name"
-              tick={{ fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              tick={{
+                fontSize: 12,
+                fill: "var(--chart-axis)",
+                fontFamily: "var(--font-mono)",
+              }}
               interval={0}
               angle={chartData.length > 5 ? -20 : 0}
               textAnchor={chartData.length > 5 ? "end" : "middle"}
@@ -100,52 +242,83 @@ function AggregateSection({ rows }: { rows: ReportAggregateRow[] }) {
             />
             <YAxis
               domain={[0, 100]}
-              tick={{ fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              tick={{
+                fontSize: 12,
+                fill: "var(--chart-axis)",
+                fontFamily: "var(--font-mono)",
+              }}
               tickFormatter={(v: number) => `${v}%`}
             />
             <Tooltip
-              formatter={(value: unknown, name: unknown) => [
-                `${Number(value ?? 0).toFixed(1)}%`,
-                name === "acierto" ? "Acierto real" : "Prob. esperada",
-              ]}
+              cursor={{ fill: "var(--chart-grid)" }}
+              content={<RaycastChartTooltip mode="aggregate" />}
             />
             <Legend
-              wrapperStyle={{ fontSize: "11px" }}
+              verticalAlign="top"
+              align="right"
+              iconType="circle"
+              iconSize={8}
+              wrapperStyle={{
+                fontSize: "12px",
+                paddingBottom: "10px",
+                color: "var(--chart-axis)",
+              }}
               formatter={(value: string) =>
                 value === "acierto" ? "Acierto real %" : "Prob. esperada %"
               }
             />
-            <Bar dataKey="acierto" fill="#0d9488" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="esperado" fill="#94a3b8" radius={[4, 4, 0, 0]} />
+            <Bar
+              dataKey="acierto"
+              fill="var(--signal-positive)"
+              fillOpacity={0.9}
+              radius={[4, 4, 0, 0]}
+            />
+            <Bar
+              dataKey="esperado"
+              fill="var(--chart-5)"
+              fillOpacity={0.5}
+              radius={[4, 4, 0, 0]}
+            />
           </BarChart>
         </ResponsiveContainer>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <div
+        role="region"
+        aria-label="Tabla de calibración por segmento"
+        tabIndex={0}
+        className="overflow-x-auto rounded-lg border border-border"
+      >
         <table className="w-full text-left text-xs">
-          <thead className="bg-muted/50 text-[11px] text-muted-foreground">
+          <thead className="bg-muted/50 text-xs text-muted-foreground">
             <tr>
-              <th className="px-3 py-2 font-medium">Segmento</th>
-              <th className="px-3 py-2 text-right font-medium">G / P</th>
-              <th className="px-3 py-2 text-right font-medium">Acierto</th>
-              <th className="px-3 py-2 text-right font-medium">Prob. Esp.</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Segmento</th>
+              <th scope="col" className="px-3 py-2.5 text-right font-medium">G / P</th>
+              <th scope="col" className="px-3 py-2.5 text-right font-medium">Acierto</th>
+              <th scope="col" className="px-3 py-2.5 text-right font-medium">Prob. Esp.</th>
+              <th scope="col" className="px-3 py-2.5 text-right font-medium">Brier</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/60 tabular-nums">
+          <tbody className="divide-y divide-border/60 font-mono tabular-nums">
             {rows.map((row) => (
               <tr key={row.key}>
-                <td className="px-3 py-2 font-medium text-foreground">
+                <th scope="row" className="px-3 py-2.5 font-sans font-medium text-foreground">
                   {row.key}
-                </td>
-                <td className="px-3 py-2 text-right text-muted-foreground">
+                </th>
+                <td className="px-3 py-2.5 text-right text-muted-foreground">
                   {row.won}G · {row.lost}P
                   {row.pending > 0 ? ` · ${row.pending}p` : ""}
                 </td>
-                <td className="px-3 py-2 text-right font-semibold text-teal-700 dark:text-teal-400">
+                <td className="px-3 py-2.5 text-right font-semibold text-signal-positive">
                   {formatProbability(row.hit_rate)}
                 </td>
-                <td className="px-3 py-2 text-right text-muted-foreground">
+                <td className="px-3 py-2.5 text-right text-muted-foreground">
                   {formatProbability(row.avg_probability)}
+                </td>
+                <td className="px-3 py-2.5 text-right text-muted-foreground">
+                  {row.brier_score != null ? row.brier_score.toFixed(3) : "--"}
                 </td>
               </tr>
             ))}
@@ -160,6 +333,7 @@ export function ReportsPage() {
   const [sport, setSport] = useState<SportOption>("all");
   const [days, setDays] = useState<DaysOption>("30");
   const [league, setLeague] = useState<string>("");
+  const [viewMode, setViewMode] = useState<ReportView>("summary");
 
   const leaguesQuery = useQuery({
     queryKey: ["leagues"],
@@ -236,32 +410,35 @@ export function ReportsPage() {
 
   return (
     <div className="space-y-6">
-      <section className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="font-heading text-xl font-bold tracking-tight text-foreground">
-            Reportes y Auditoría
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Rendimiento histórico, calibración del modelo y liquidación
-            automática de picks
-          </p>
-        </div>
+      <HeaderReveal>
+        <section className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h1 className="font-heading text-xl font-bold tracking-tight text-foreground">
+              Reportes y Auditoría
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              Rendimiento histórico, calibración del modelo y liquidación
+              automática de picks
+            </p>
+          </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={reportQuery.isFetching}
-          onClick={() => void reportQuery.refetch()}
-        >
-          <RefreshCw
-            className={cn(
-              "size-3.5",
-              reportQuery.isFetching && "animate-spin"
-            )}
-          />
-          Actualizar
-        </Button>
-      </section>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={reportQuery.isFetching}
+            onClick={() => void reportQuery.refetch()}
+            className="min-h-11 px-3.5 sm:min-h-9"
+          >
+            <RefreshCw
+              className={cn(
+                "size-3.5",
+                reportQuery.isFetching && "animate-spin"
+              )}
+            />
+            Actualizar
+          </Button>
+        </section>
+      </HeaderReveal>
 
       <section aria-label="Filtros del reporte" className="space-y-2.5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -280,29 +457,57 @@ export function ReportsPage() {
         </div>
 
         {sport !== "nba" && leaguesQuery.data && leaguesQuery.data.length > 0 ? (
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="report-league-select"
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              id="report-league-label"
               className="text-xs font-medium text-muted-foreground"
             >
               Liga:
-            </label>
-            <select
-              id="report-league-select"
-              value={league}
-              onChange={(e) => setLeague(e.target.value)}
-              className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground outline-none focus:ring-2 focus:ring-ring"
-            >
-              <option value="">Todas las ligas</option>
-              {leaguesQuery.data.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
+            </span>
+            <div className="w-full max-w-[260px] sm:w-64">
+              <Select
+                value={league || "ALL"}
+                onValueChange={(val) => {
+                  if (val !== null) {
+                    setLeague(val === "ALL" ? "" : val);
+                  }
+                }}
+              >
+                <SelectTrigger
+                  id="report-league-select"
+                  aria-labelledby="report-league-label"
+                >
+                  <SelectValue>
+                    {!league
+                      ? "Todas las ligas"
+                      : (leaguesQuery.data.find((l) => l.code === league)
+                          ?.name ?? league)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Todas las ligas</SelectItem>
+                  {leaguesQuery.data.map((item) => (
+                    <SelectItem key={item.code} value={item.code}>
+                      {item.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         ) : null}
       </section>
+
+      <HorizontalChipBar
+        items={[
+          { id: "summary", label: "Resumen" },
+          { id: "lab", label: "Laboratorio" },
+          { id: "tracker", label: "Mi Tracker" },
+        ]}
+        selectedId={viewMode}
+        onSelect={(id) => setViewMode(id as ReportView)}
+        ariaLabel="Vista de reportes"
+      />
 
       {data.settlement &&
       (data.settlement.checked > 0 || data.settlement.provider_blocked) ? (
@@ -311,7 +516,7 @@ export function ReportsPage() {
           className={cn(
             "flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs",
             data.settlement.provider_blocked
-              ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+              ? "border-signal-warning-border bg-signal-warning-soft text-signal-warning"
               : "border-border bg-muted/40 text-muted-foreground"
           )}
         >
@@ -319,7 +524,7 @@ export function ReportsPage() {
             {data.settlement.provider_blocked ? (
               <AlertTriangle className="size-4 shrink-0" />
             ) : (
-              <CheckCircle2 className="size-4 shrink-0 text-teal-600" />
+              <CheckCircle2 className="size-4 shrink-0 text-primary" />
             )}
             {data.settlement.provider_blocked
               ? "El proveedor limitó temporalmente la liquidación automática."
@@ -328,96 +533,210 @@ export function ReportsPage() {
         </section>
       ) : null}
 
-      <section
-        aria-label="Resumen de métricas"
+      <StaggerGrid
+        key={`kpis-${sport}-${days}-${league || "all"}`}
         className="grid grid-cols-2 gap-3 lg:grid-cols-4"
       >
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Award className="size-3.5 text-teal-600" />
-            <span>Acierto (Hit Rate)</span>
+        <StaggerCard index={0}>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Award className="size-3.5 text-primary" />
+              <span>Acierto (Hit Rate)</span>
+            </div>
+            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-foreground">
+              {formatProbability(summary.hit_rate)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+              {summary.won}G · {summary.lost}P ({summary.graded} cerrados)
+            </p>
           </div>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">
-            {formatProbability(summary.hit_rate)}
-          </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-            {summary.won}G · {summary.lost}P ({summary.graded} cerrados)
-          </p>
-        </div>
+        </StaggerCard>
 
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <TrendingUp className="size-3.5 text-emerald-500" />
-            <span>ROI / Unidades</span>
+        <StaggerCard index={1}>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <TrendingUp className="size-3.5 text-signal-positive" />
+              <span>ROI / Unidades</span>
+            </div>
+            <p
+              className={cn(
+                "mt-1 font-mono text-2xl font-bold tabular-nums",
+                netUnitsPositive
+                  ? "text-signal-positive"
+                  : "text-signal-live"
+              )}
+            >
+              {summary.roi_pct != null
+                ? `${summary.roi_pct >= 0 ? "+" : ""}${summary.roi_pct.toFixed(1)}%`
+                : "--"}
+            </p>
+            <p className="mt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+              {netUnitsPositive ? "+" : ""}
+              {summary.net_units.toFixed(2)} u netas
+            </p>
           </div>
-          <p
-            className={cn(
-              "mt-1 text-2xl font-bold tabular-nums",
-              netUnitsPositive
-                ? "text-emerald-600 dark:text-emerald-400"
-                : "text-rose-600 dark:text-rose-400"
-            )}
-          >
-            {summary.roi_pct != null
-              ? `${summary.roi_pct >= 0 ? "+" : ""}${summary.roi_pct.toFixed(1)}%`
-              : "--"}
-          </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-            {netUnitsPositive ? "+" : ""}
-            {summary.net_units.toFixed(2)} u netas
-          </p>
-        </div>
+        </StaggerCard>
 
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Flame className="size-3.5 text-amber-500" />
-            <span>Racha</span>
+        <StaggerCard index={2}>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Flame className="size-3.5 text-signal-warning" />
+              <span>Racha</span>
+            </div>
+            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-foreground">
+              {summary.streak || "--"}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+              {summary.matches} partidos auditados
+            </p>
           </div>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">
-            {summary.streak || "--"}
-          </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-            {summary.matches} partidos auditados
-          </p>
-        </div>
+        </StaggerCard>
 
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <BarChart3 className="size-3.5 text-sky-600" />
-            <span>Prob. Media</span>
+        <StaggerCard index={3}>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <BarChart3 className="size-3.5 text-signal-info" />
+              <span>Prob. Media</span>
+            </div>
+            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-foreground">
+              {formatProbability(summary.avg_predicted_probability)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+              Brier{" "}
+              <span className="font-mono font-semibold text-foreground">
+                {summary.brier_score != null
+                  ? summary.brier_score.toFixed(3)
+                  : "--"}
+              </span>{" "}
+              ·{" "}
+              <span className="font-mono font-semibold text-foreground">
+                {summary.positive_clv_rate != null &&
+                summary.avg_clv_pct != null
+                  ? `CLV+ ${summary.positive_clv_rate.toFixed(1)}% (${summary.avg_clv_pct >= 0 ? "+" : ""}${summary.avg_clv_pct.toFixed(2)}%)`
+                  : "CLV --"}
+              </span>
+            </p>
           </div>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">
-            {formatProbability(summary.avg_predicted_probability)}
-          </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-            {summary.pending} pendientes · {summary.void} nulos
-          </p>
-        </div>
-      </section>
+        </StaggerCard>
+      </StaggerGrid>
 
-      <section className="rounded-xl border border-border bg-card p-4">
-        <div className="mb-3 flex items-center justify-between gap-2">
+      {data.segment_health && data.segment_health.length > 0 ? (
+        <section
+          aria-label="Salud estadística por segmento"
+          className="rounded-xl border border-border bg-card p-4"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-heading text-sm font-bold text-foreground">
+                Salud estadística por segmento (últimos 100)
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Kill-switch automático y control de calibración
+                {summary.shadow_count != null
+                  ? ` · ${summary.shadow_count} picks en Modo Sombra`
+                  : ""}
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {data.segment_health.map((seg) => (
+              <div
+                key={`${seg.sport}-${seg.category}`}
+                className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-foreground">
+                    {seg.sport === "nba" ? "NBA" : "Fútbol"} · {seg.category}
+                  </p>
+                  <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {seg.hit_rate.toFixed(1)}% (n={seg.n}) · ECE{" "}
+                    {seg.ece.toFixed(3)}
+                  </p>
+                </div>
+                <Badge
+                  variant={
+                    seg.status === "KILLED_SHADOW"
+                      ? "destructive"
+                      : seg.status === "PROMOTE_READY"
+                        ? "default"
+                        : "secondary"
+                  }
+                  className="shrink-0 text-[10px]"
+                >
+                  {seg.status === "KILLED_SHADOW"
+                    ? "Sombra"
+                    : seg.status === "PROMOTE_READY"
+                      ? "Óptimo"
+                      : "Activo"}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {viewMode === "lab" ? (
+        <ReportsLabSection matches={data.matches} />
+      ) : viewMode === "tracker" ? (
+        <UserTrackerSection />
+      ) : (
+        <>
+      <section className="rounded-xl border border-border bg-card p-4 sm:p-5">
+        <div className="mb-4 flex items-center justify-between gap-2">
           <h2 className="font-heading text-sm font-bold text-foreground">
             Tendencia Diaria (Ganados vs Perdidos)
           </h2>
-          <span className="text-[11px] text-muted-foreground tabular-nums">
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
             {data.trend.length} jornadas
           </span>
         </div>
 
         {data.trend.length > 0 ? (
-          <div className="h-60 w-full">
+          <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={data.trend}
-                margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+                margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
               >
-                <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip />
+                <CartesianGrid
+                  vertical={false}
+                  stroke="var(--chart-grid)"
+                />
+                <XAxis
+                  dataKey="date"
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={formatShortChartDate}
+                  tick={{
+                    fontSize: 12,
+                    fill: "var(--chart-axis)",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{
+                    fontSize: 12,
+                    fill: "var(--chart-axis)",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                />
+                <Tooltip
+                  cursor={{ fill: "var(--chart-grid)" }}
+                  content={<RaycastChartTooltip mode="trend" />}
+                />
                 <Legend
-                  wrapperStyle={{ fontSize: "11px" }}
+                  verticalAlign="top"
+                  align="right"
+                  iconType="circle"
+                  iconSize={8}
+                  wrapperStyle={{
+                    fontSize: "12px",
+                    paddingBottom: "10px",
+                    color: "var(--chart-axis)",
+                  }}
                   formatter={(value: string) =>
                     value === "won" ? "Ganados" : "Perdidos"
                   }
@@ -425,13 +744,19 @@ export function ReportsPage() {
                 <Bar
                   dataKey="won"
                   stackId="a"
-                  fill="#10b981"
+                  fill="var(--signal-positive)"
+                  fillOpacity={0.92}
+                  stroke="var(--card)"
+                  strokeWidth={1.5}
                   radius={[0, 0, 0, 0]}
                 />
                 <Bar
                   dataKey="lost"
                   stackId="a"
-                  fill="#f43f5e"
+                  fill="var(--primary)"
+                  fillOpacity={0.92}
+                  stroke="var(--card)"
+                  strokeWidth={1.5}
                   radius={[4, 4, 0, 0]}
                 />
               </BarChart>
@@ -500,7 +825,10 @@ export function ReportsPage() {
                         {formatMatchup(m.home, m.away)}
                       </p>
                       <p className="text-[11px] text-muted-foreground">
-                        {m.league} · {m.date}
+                        {m.league} ·{" "}
+                        <span className="font-mono tabular-nums">
+                          {formatIsoDateTime(m.date)}
+                        </span>
                       </p>
                     </div>
                     <Badge variant="secondary" className="tabular-nums">
@@ -529,9 +857,9 @@ export function ReportsPage() {
                             {pick.probability_pct}
                           </span>
                           {pick.status === "won" ? (
-                            <CheckCircle2 className="size-4 text-emerald-500" />
+                            <CheckCircle2 className="size-4 text-signal-positive" />
                           ) : pick.status === "lost" ? (
-                            <XCircle className="size-4 text-rose-500" />
+                            <XCircle className="size-4 text-signal-live" />
                           ) : (
                             <Clock className="size-4 text-muted-foreground" />
                           )}
@@ -562,16 +890,18 @@ export function ReportsPage() {
                       </p>
                       <p className="truncate text-[11px] text-muted-foreground">
                         {formatMatchup(pick.home, pick.away)} · {pick.league} ·{" "}
-                        {pick.date}
+                        <span className="font-mono tabular-nums">
+                          {formatIsoDateTime(pick.date)}
+                        </span>
                       </p>
                       {pick.result_note ? (
-                        <p className="truncate text-[11px] text-emerald-700 dark:text-emerald-400">
+                        <p className="truncate text-xs text-signal-positive">
                           {pick.result_note}
                         </p>
                       ) : null}
                     </div>
-                    <div className="shrink-0 text-right tabular-nums">
-                      <p className="font-bold text-emerald-600 dark:text-emerald-400">
+                    <div className="shrink-0 text-right font-mono tabular-nums">
+                      <p className="font-bold text-signal-positive">
                         {pick.probability_pct}
                       </p>
                       <p className="text-[11px] text-muted-foreground">
@@ -589,6 +919,8 @@ export function ReportsPage() {
           </TabsContent>
         </Tabs>
       </section>
+        </>
+      )}
     </div>
   );
 }

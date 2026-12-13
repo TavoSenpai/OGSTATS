@@ -11,7 +11,9 @@ router = APIRouter(prefix="/api", tags=["Simulación y Laboratorio"])
 
 
 @router.post("/predict")
-async def predict_custom_match(req: PredictCustomRequest):
+@limiter.limit(settings.RATE_LIMIT_HEAVY)
+async def predict_custom_match(request: Request, req: PredictCustomRequest):
+    _ = request
     full_report = analysis_service.predict_custom_matchup(
         home_team=req.home_team,
         away_team=req.away_team,

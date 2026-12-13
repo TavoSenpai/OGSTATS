@@ -78,9 +78,9 @@ function LeaderList({
 
         const subtitle =
           mode === "goals"
-            ? `xG ${player.goalscoring.xg.toFixed(2)} · 1er gol ${player.goalscoring.first_scorer_pct}`
+            ? `Goles esp. ${player.goalscoring.xg.toFixed(2)} · 1er gol ${player.goalscoring.first_scorer_pct}`
             : mode === "sot"
-              ? `Tiros ${player.shooting.expected_shots.toFixed(1)} · SOT ${player.shooting.expected_sot.toFixed(1)} · 2+ SOT ${player.shooting.sot_2plus_pct}`
+              ? `Tiros ${player.shooting.expected_shots.toFixed(1)} · TAP ${player.shooting.expected_sot.toFixed(1)} · 2+ TAP ${player.shooting.sot_2plus_pct}`
               : `Minutos esp.: ${player.expected_minutes}'`;
 
         return (
@@ -88,10 +88,10 @@ function LeaderList({
             key={`${player.match_id}-${player.id}-${mode}`}
             type="button"
             onClick={() => onSelect(player)}
-            className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-teal-600/40 hover:bg-muted/30"
+            className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/45 hover:bg-muted/30"
           >
             <div className="flex min-w-0 items-start gap-2.5">
-              <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-bold text-muted-foreground tabular-nums">
+              <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs font-bold text-muted-foreground tabular-nums">
                 {idx + 1}
               </span>
               <div className="min-w-0 space-y-0.5">
@@ -99,33 +99,33 @@ function LeaderList({
                   <span className="truncate font-heading text-sm font-bold text-foreground">
                     {player.name}
                   </span>
-                  <Badge variant="secondary" className="text-[10px]">
+                  <Badge variant="secondary" className="text-[11px]">
                     {player.short_team} · {player.position}
                   </Badge>
                   {player.is_active_penalty_taker ? (
                     <Badge
                       variant="outline"
-                      className="border-amber-500/40 text-[10px] text-amber-700 dark:text-amber-300"
+                      className="border-signal-warning-border bg-signal-warning-soft text-[11px] text-signal-warning"
                     >
                       Penales
                     </Badge>
                   ) : null}
                 </div>
-                <p className="truncate text-[11px] font-medium text-muted-foreground">
+                <p className="truncate text-xs font-medium text-muted-foreground">
                   {normalizeMatchup(player.matchup)}
                 </p>
-                <p className="truncate text-[11px] text-muted-foreground tabular-nums">
+                <p className="truncate font-mono text-xs text-muted-foreground tabular-nums">
                   {subtitle}
                 </p>
               </div>
             </div>
 
-            <div className="shrink-0 text-right tabular-nums">
-              <p className="text-base font-bold text-teal-700 dark:text-teal-400">
+            <div className="shrink-0 text-right font-mono tabular-nums">
+              <p className="text-base font-bold text-primary">
                 {primaryPct}
               </p>
               {primaryOdd != null ? (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {formatDecimalOdd(primaryOdd)} (
                   {formatAmericanOdd(null, primaryOdd)})
                 </p>
@@ -212,7 +212,7 @@ export function PlayersPage() {
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <section className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <h1 className="font-heading text-xl font-bold tracking-tight text-foreground">
@@ -221,7 +221,7 @@ export function PlayersPage() {
           <p className="text-xs text-muted-foreground">
             {leadersQuery.data
               ? `${leadersQuery.data.competition.name} · Fecha: ${leadersQuery.data.from_date}`
-              : "Top goleadores, tiros a puerta (SOT) y candidatos a tarjeta"}
+              : "Top goleadores, tiros a puerta (TAP) y candidatos a tarjeta"}
           </p>
         </div>
 
@@ -250,25 +250,25 @@ export function PlayersPage() {
         />
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="relative flex min-h-8 min-w-44 flex-1 items-center rounded-lg border border-border bg-card px-2.5 sm:max-w-xs">
-            <Search className="mr-1.5 size-3.5 shrink-0 text-muted-foreground" />
+          <label className="relative flex min-h-11 min-w-48 flex-1 items-center rounded-lg border border-border bg-card px-3 sm:max-w-xs md:min-h-9">
+            <Search className="mr-2 size-3.5 shrink-0 text-muted-foreground" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar jugador o equipo..."
-              className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
+              className="w-full bg-transparent text-base text-foreground placeholder:text-muted-foreground outline-none md:text-xs"
             />
           </label>
 
-          <label className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground">
+          <label className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs text-muted-foreground md:min-h-9">
             <Calendar className="size-3.5 shrink-0" />
             <span className="sr-only">Fecha</span>
             <input
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="bg-transparent text-xs font-medium text-foreground outline-none"
+              className="bg-transparent font-mono text-base font-medium text-foreground outline-none md:text-xs"
             />
           </label>
 
@@ -277,9 +277,9 @@ export function PlayersPage() {
             aria-pressed={includeAbsences}
             onClick={() => setIncludeAbsences((prev) => !prev)}
             className={cn(
-              "inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
+              "inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors md:min-h-9",
               includeAbsences
-                ? "border-teal-600/40 bg-teal-600/10 text-teal-700 dark:text-teal-300"
+                ? "border-primary/65 bg-primary/14 text-primary"
                 : "border-border bg-card text-muted-foreground hover:text-foreground"
             )}
           >
@@ -389,14 +389,14 @@ export function PlayersPage() {
               <h3 className="font-semibold text-foreground">Goleo</h3>
               <div className="grid grid-cols-2 gap-2">
                 <p className="text-muted-foreground">
-                  xG:{" "}
+                  Goles esp.:{" "}
                   <strong className="text-foreground">
                     {selectedPlayer.goalscoring.xg.toFixed(2)}
                   </strong>
                 </p>
                 <p className="text-muted-foreground">
                   Gol cualquier momento:{" "}
-                  <strong className="text-teal-700 dark:text-teal-400">
+                  <strong className="font-mono text-primary">
                     {selectedPlayer.goalscoring.anytime_pct}
                   </strong>
                 </p>
@@ -425,19 +425,19 @@ export function PlayersPage() {
                   </strong>
                 </p>
                 <p className="text-muted-foreground">
-                  SOT esp.:{" "}
+                  TAP esp.:{" "}
                   <strong className="text-foreground">
                     {selectedPlayer.shooting.expected_sot.toFixed(2)}
                   </strong>
                 </p>
                 <p className="text-muted-foreground">
-                  1+ SOT:{" "}
-                  <strong className="text-teal-700 dark:text-teal-400">
+                  1+ TAP:{" "}
+                  <strong className="font-mono text-primary">
                     {selectedPlayer.shooting.sot_1plus_pct}
                   </strong>
                 </p>
                 <p className="text-muted-foreground">
-                  2+ SOT:{" "}
+                  2+ TAP:{" "}
                   <strong className="text-foreground">
                     {selectedPlayer.shooting.sot_2plus_pct}
                   </strong>
@@ -455,7 +455,7 @@ export function PlayersPage() {
               <span className="font-semibold text-foreground">
                 Probabilidad de tarjeta
               </span>
-              <span className="font-bold text-amber-600 dark:text-amber-400">
+              <span className="font-mono font-bold text-signal-warning">
                 {selectedPlayer.discipline.card_pct}
               </span>
             </div>

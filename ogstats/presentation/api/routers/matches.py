@@ -2,10 +2,12 @@
 
 from datetime import date
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
+from ogstats.core.config import settings
 from ogstats.core.exceptions import MatchNotFoundError
 from ogstats.domain.schemas import AbsenceOverrideRequest
 from ogstats.presentation.api.dependencies import analysis_service
+from ogstats.presentation.api.limiter import limiter
 
 router = APIRouter(prefix="/api/matches", tags=["Partidos y Pronósticos"])
 
@@ -35,6 +37,14 @@ async def get_matches_predictions(
     )
 
 
+@router.get("/{match_id}/stats")
+async def get_past_match_stats(
+    match_id: str,
+    league_code: Optional[str] = Query(None, description="Código de liga opcional para resolver boxscore en ESPN"),
+):
+    return await analysis_service.get_past_match_stats(match_id=match_id, league_code=league_code)
+
+
 @router.get("/{match_id}")
 async def get_single_match_analysis(
     match_id: int,
@@ -53,8 +63,10 @@ async def get_single_match_analysis(
 
 
 @router.post("/{match_id}/recalculate-absences")
-async def recalculate_match_absences(match_id: int, req: AbsenceOverrideRequest):
+@limiter.limit(settings.RATE_LIMIT_HEAVY)
+async def recalculate_match_absences(request: Request, match_id: int, req: AbsenceOverrideRequest):
     """Recalculates 1X2, xG, Corners, Cards, Goalscorers, and SOT live for custom player absences."""
+    _ = request
     try:
         return await analysis_service.recalculate_match_with_overrides(
             match_id=match_id,

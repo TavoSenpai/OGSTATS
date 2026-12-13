@@ -22,6 +22,34 @@ import type { OverviewLeagueSummary } from "@/types/api";
 
 type SortKey = "avg_goals" | "avg_corners" | "avg_cards";
 
+function AgendaStatus({ summary }: { summary?: OverviewLeagueSummary }) {
+  if (!summary) {
+    return <span className="font-mono text-xs text-muted-foreground">--</span>;
+  }
+  if (summary.live_count > 0) {
+    return (
+      <Badge variant="destructive" className="text-[11px] tabular-nums">
+        {summary.live_count} en vivo
+      </Badge>
+    );
+  }
+  if (summary.today_count > 0) {
+    return (
+      <Badge variant="secondary" className="text-[11px] tabular-nums">
+        {summary.today_count} hoy
+      </Badge>
+    );
+  }
+  if (summary.next_date) {
+    return (
+      <span className="font-mono text-xs text-muted-foreground tabular-nums">
+        {summary.next_date}
+      </span>
+    );
+  }
+  return <span className="font-mono text-xs text-muted-foreground">--</span>;
+}
+
 export function StandingsPage() {
   const [regionFilter, setRegionFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<SortKey>("avg_goals");
@@ -113,7 +141,11 @@ export function StandingsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div
+          role="group"
+          aria-label="Ordenar competiciones por métrica"
+          className="flex flex-wrap items-center gap-1.5"
+        >
           {(
             [
               { key: "avg_goals", label: "Goles" },
@@ -125,10 +157,8 @@ export function StandingsPage() {
               key={opt.key}
               variant={sortBy === opt.key ? "default" : "outline"}
               size="xs"
+              aria-pressed={sortBy === opt.key}
               onClick={() => setSortBy(opt.key)}
-              className={cn(
-                sortBy === opt.key && "bg-teal-700 text-white hover:bg-teal-800"
-              )}
             >
               <ArrowUpDown className="size-3" />
               {opt.label}
@@ -144,41 +174,151 @@ export function StandingsPage() {
         ariaLabel="Filtrar ligas por región"
       />
 
-      <section className="overflow-x-auto rounded-xl border border-border bg-card">
+      {/* Mobile-First Stacked Cards (< 768px) */}
+      <section
+        aria-label="Competiciones y promedios"
+        className="grid gap-3 md:hidden"
+      >
+        {sortedLeagues.map((league) => {
+          const summary = summaryMap.get(league.code);
+          return (
+            <article
+              key={league.code}
+              className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-2xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Trophy className="size-4 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <h2 className="truncate font-heading text-sm font-bold text-foreground">
+                      {league.name}
+                    </h2>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {league.code} · {league.region} · {league.tier_type}
+                    </p>
+                  </div>
+                </div>
+                <AgendaStatus summary={summary} />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 rounded-lg bg-surface-callout p-2.5 text-center font-mono text-xs tabular-nums">
+                <div>
+                  <p className="font-sans text-[11px] text-muted-foreground">
+                    Goles/P
+                  </p>
+                  <p
+                    className={cn(
+                      "mt-0.5 text-sm font-bold",
+                      sortBy === "avg_goals" ? "text-primary" : "text-foreground"
+                    )}
+                  >
+                    {league.avg_goals.toFixed(2)}
+                  </p>
+                </div>
+                <div>
+                  <p className="font-sans text-[11px] text-muted-foreground">
+                    Córners/P
+                  </p>
+                  <p
+                    className={cn(
+                      "mt-0.5 text-sm font-bold",
+                      sortBy === "avg_corners"
+                        ? "text-primary"
+                        : "text-foreground"
+                    )}
+                  >
+                    {league.avg_corners.toFixed(2)}
+                  </p>
+                </div>
+                <div>
+                  <p className="font-sans text-[11px] text-muted-foreground">
+                    Tarjetas/P
+                  </p>
+                  <p
+                    className={cn(
+                      "mt-0.5 text-sm font-bold",
+                      sortBy === "avg_cards" ? "text-primary" : "text-foreground"
+                    )}
+                  >
+                    {league.avg_cards.toFixed(2)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <Link
+                  to={`/football?league=${encodeURIComponent(league.code)}`}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                >
+                  <Activity className="size-3.5" />
+                  Partidos
+                </Link>
+                <Link
+                  to={`/players?league=${encodeURIComponent(league.code)}`}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                >
+                  <Users className="size-3.5" />
+                  Props
+                  <ChevronRight className="size-3.5" />
+                </Link>
+              </div>
+            </article>
+          );
+        })}
+      </section>
+
+      {/* Desktop Data Table (>= 768px) */}
+      <section
+        role="region"
+        aria-label="Tabla comparativa de competiciones"
+        tabIndex={0}
+        className="hidden overflow-x-auto rounded-xl border border-border bg-card md:block"
+      >
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
+          <thead className="border-b border-border bg-muted/40 text-xs text-muted-foreground">
             <tr>
-              <th className="px-3.5 py-2.5 font-semibold">Competición</th>
-              <th className="px-3 py-2.5 text-right font-semibold">Goles/P</th>
-              <th className="px-3 py-2.5 text-right font-semibold">Córners/P</th>
-              <th className="px-3 py-2.5 text-right font-semibold">Tarjetas/P</th>
-              <th className="px-3 py-2.5 text-right font-semibold">Agenda</th>
-              <th className="px-3.5 py-2.5 text-right font-semibold">Accesos</th>
+              <th scope="col" className="px-4 py-3 font-semibold">
+                Competición
+              </th>
+              <th scope="col" className="px-3 py-3 text-right font-semibold">
+                Goles/P
+              </th>
+              <th scope="col" className="px-3 py-3 text-right font-semibold">
+                Córners/P
+              </th>
+              <th scope="col" className="px-3 py-3 text-right font-semibold">
+                Tarjetas/P
+              </th>
+              <th scope="col" className="px-3 py-3 text-right font-semibold">
+                Agenda
+              </th>
+              <th scope="col" className="px-4 py-3 text-right font-semibold">
+                Accesos
+              </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/60 tabular-nums">
+          <tbody className="divide-y divide-border/60 font-mono tabular-nums">
             {sortedLeagues.map((league) => {
               const summary = summaryMap.get(league.code);
               return (
                 <tr key={league.code} className="hover:bg-muted/25">
-                  <td className="px-3.5 py-3">
-                    <div className="flex items-center gap-2">
-                      <Trophy className="size-3.5 shrink-0 text-teal-600" />
+                  <th scope="row" className="px-4 py-3 font-sans font-normal">
+                    <div className="flex items-center gap-2.5">
+                      <Trophy className="size-4 shrink-0 text-primary" />
                       <div>
                         <p className="font-semibold text-foreground">
                           {league.name}
                         </p>
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           {league.code} · {league.region} · {league.tier_type}
                         </p>
                       </div>
                     </div>
-                  </td>
+                  </th>
                   <td
                     className={cn(
                       "px-3 py-3 text-right font-semibold",
-                      sortBy === "avg_goals" &&
-                        "text-teal-700 dark:text-teal-400"
+                      sortBy === "avg_goals" ? "text-primary" : "text-foreground"
                     )}
                   >
                     {league.avg_goals.toFixed(2)}
@@ -186,8 +326,9 @@ export function StandingsPage() {
                   <td
                     className={cn(
                       "px-3 py-3 text-right font-semibold",
-                      sortBy === "avg_corners" &&
-                        "text-teal-700 dark:text-teal-400"
+                      sortBy === "avg_corners"
+                        ? "text-primary"
+                        : "text-foreground"
                     )}
                   >
                     {league.avg_corners.toFixed(2)}
@@ -195,53 +336,30 @@ export function StandingsPage() {
                   <td
                     className={cn(
                       "px-3 py-3 text-right font-semibold",
-                      sortBy === "avg_cards" &&
-                        "text-teal-700 dark:text-teal-400"
+                      sortBy === "avg_cards" ? "text-primary" : "text-foreground"
                     )}
                   >
                     {league.avg_cards.toFixed(2)}
                   </td>
-                  <td className="px-3 py-3 text-right">
-                    {summary ? (
-                      summary.live_count > 0 ? (
-                        <Badge variant="destructive" className="text-[10px]">
-                          {summary.live_count} en vivo
-                        </Badge>
-                      ) : summary.today_count > 0 ? (
-                        <Badge variant="secondary" className="text-[10px]">
-                          {summary.today_count} hoy
-                        </Badge>
-                      ) : summary.next_date ? (
-                        <span className="text-[11px] text-muted-foreground">
-                          {summary.next_date}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-muted-foreground">
-                          --
-                        </span>
-                      )
-                    ) : (
-                      <span className="text-[11px] text-muted-foreground">
-                        --
-                      </span>
-                    )}
+                  <td className="px-3 py-3 text-right font-sans">
+                    <AgendaStatus summary={summary} />
                   </td>
-                  <td className="px-3.5 py-3 text-right">
+                  <td className="px-4 py-3 text-right font-sans">
                     <div className="inline-flex items-center gap-1.5">
                       <Link
                         to={`/football?league=${encodeURIComponent(league.code)}`}
-                        className="inline-flex items-center gap-0.5 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+                        className="inline-flex min-h-8 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted"
                       >
-                        <Activity className="size-3" />
+                        <Activity className="size-3.5" />
                         Partidos
                       </Link>
                       <Link
                         to={`/players?league=${encodeURIComponent(league.code)}`}
-                        className="inline-flex items-center gap-0.5 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+                        className="inline-flex min-h-8 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted"
                       >
-                        <Users className="size-3" />
+                        <Users className="size-3.5" />
                         Props
-                        <ChevronRight className="size-3" />
+                        <ChevronRight className="size-3.5" />
                       </Link>
                     </div>
                   </td>
@@ -255,7 +373,7 @@ export function StandingsPage() {
       {healthQuery.data ? (
         <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">
-            <Cpu className="size-4 text-teal-600" />
+            <Cpu className="size-4 text-primary" />
             <span className="font-medium text-foreground">
               {healthQuery.data.app} v{healthQuery.data.version}
             </span>
@@ -263,7 +381,7 @@ export function StandingsPage() {
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {healthQuery.data.engines.map((engine) => (
-              <Badge key={engine} variant="outline" className="text-[10px]">
+              <Badge key={engine} variant="outline" className="text-[11px]">
                 {engine}
               </Badge>
             ))}

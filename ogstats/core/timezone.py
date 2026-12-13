@@ -60,3 +60,20 @@ def utc_iso_to_user_date(iso_str: str, tz_name: Optional[str] = None) -> date:
         dt = dt.replace(tzinfo=timezone.utc)
     tz = resolve_timezone(tz_name)
     return dt.astimezone(tz).date()
+
+
+def utc_iso_to_user_time(iso_str: str, tz_name: Optional[str] = None) -> str:
+    """Converts an ISO-8601 UTC timestamp to local HH:MM string in the user's timezone."""
+    if not iso_str or not str(iso_str).strip():
+        return ""
+    try:
+        cleaned = str(iso_str).strip()
+        if cleaned.endswith("Z"):
+            cleaned = cleaned[:-1] + "+00:00"
+        dt = datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        tz = resolve_timezone(tz_name)
+        return dt.astimezone(tz).strftime("%H:%M")
+    except Exception:
+        return ""

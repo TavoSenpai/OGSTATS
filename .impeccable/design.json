@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T16:00:00-06:00",
+  "title": "Design System: OGSTATS",
+  "extensions": {
+    "colorMeta": {
+      "coral-signal-dark": {
+        "role": "primary",
+        "displayName": "Coral Signal Dark",
+        "canonical": "#FF6363",
+        "tonalRamp": ["#3B0D10", "#61151A", "#8C1D24", "#B8252E", "#E5484D", "#FF6363", "#FF9B9B", "#FFE5E5"]
+      },
+      "crimson-signal-light": {
+        "role": "primary",
+        "displayName": "Crimson Signal Light",
+        "canonical": "#C92A33",
+        "tonalRamp": ["#330A0D", "#591217", "#821A21", "#A6212A", "#C92A33", "#E5484D", "#F5989B", "#FCE8E9"]
+      },
+      "obsidian-canvas": {
+        "role": "neutral",
+        "displayName": "Obsidian Canvas",
+        "canonical": "#07080A",
+        "tonalRamp": ["#07080A", "#111216", "#16181D", "#22252D", "#383C47", "#63636E", "#8E929B", "#F5F5F7"]
+      },
+      "slate-surface": {
+        "role": "neutral",
+        "displayName": "Slate Surface",
+        "canonical": "#111216",
+        "tonalRamp": ["#07080A", "#111216", "#1A1C22", "#262932", "#3E4250", "#686D7D", "#9DA2B0", "#F0F1F5"]
+      },
+      "graphite-elevated": {
+        "role": "neutral",
+        "displayName": "Graphite Elevated",
+        "canonical": "#16181D",
+        "tonalRamp": ["#0B0C0F", "#16181D", "#20232B", "#2E323D", "#484E5E", "#737A8C", "#A8AEBD", "#F2F3F7"]
+      },
+      "chalk-ink": {
+        "role": "neutral",
+        "displayName": "Chalk Ink",
+        "canonical": "#F5F5F7",
+        "tonalRamp": ["#111113", "#27272A", "#3F3F46", "#52525B", "#71717A", "#A1A1AA", "#D4D4D8", "#F5F5F7"]
+      },
+      "pewter-muted": {
+        "role": "neutral",
+        "displayName": "Pewter Muted",
+        "canonical": "#8E929B",
+        "tonalRamp": ["#141518", "#25272C", "#3B3E46", "#525660", "#6E7380", "#8E929B", "#B8BBC2", "#ECEEF2"]
+      },
+      "alabaster-canvas": {
+        "role": "neutral",
+        "displayName": "Alabaster Canvas",
+        "canonical": "#F7F7F8",
+        "tonalRamp": ["#18181B", "#2E2E33", "#4A4A52", "#686873", "#8E8E99", "#BDBDC7", "#E4E4E7", "#F7F7F8"]
+      },
+      "paper-surface": {
+        "role": "neutral",
+        "displayName": "Paper Surface",
+        "canonical": "#FFFFFF",
+        "tonalRamp": ["#18181B", "#303036", "#4D4D56", "#6E6E7A", "#9696A3", "#C4C4CE", "#EFEFF1", "#FFFFFF"]
+      },
+      "stone-elevated": {
+        "role": "neutral",
+        "displayName": "Stone Elevated",
+        "canonical": "#EFEFF1",
+        "tonalRamp": ["#18181B", "#2F2F35", "#4B4B54", "#6B6B76", "#91919D", "#BEBEC8", "#E4E4E7", "#EFEFF1"]
+      },
+      "carbon-ink": {
+        "role": "neutral",
+        "displayName": "Carbon Ink",
+        "canonical": "#111113",
+        "tonalRamp": ["#111113", "#232327", "#3A3A40", "#54545C", "#74747E", "#9C9CA6", "#CBCBD2", "#F4F4F6"]
+      },
+      "ash-muted": {
+        "role": "neutral",
+        "displayName": "Ash Muted",
+        "canonical": "#63636E",
+        "tonalRamp": ["#151518", "#28282E", "#42424B", "#63636E", "#858592", "#ABAAB5", "#D4D4DC", "#F4F4F7"]
+      },
+      "emerald-edge-dark": {
+        "role": "semantic-positive",
+        "displayName": "Emerald Edge Dark",
+        "canonical": "#34D399",
+        "tonalRamp": ["#052E1C", "#064E3B", "#047857", "#059669", "#10B981", "#34D399", "#6EE7B7", "#D1FAE5"]
+      },
+      "emerald-edge-light": {
+        "role": "semantic-positive",
+        "displayName": "Emerald Edge Light",
+        "canonical": "#047857",
+        "tonalRamp": ["#052E1C", "#064E3B", "#047857", "#059669", "#10B981", "#34D399", "#A7F3D0", "#ECFDF5"]
+      },
+      "sky-away-dark": {
+        "role": "semantic-info",
+        "displayName": "Sky Away Dark",
+        "canonical": "#38BDF8",
+        "tonalRamp": ["#082F49", "#0C4A6E", "#0369A1", "#0284C7", "#0EA5E9", "#38BDF8", "#7DD3FC", "#E0F2FE"]
+      },
+      "sky-away-light": {
+        "role": "semantic-info",
+        "displayName": "Sky Away Light",
+        "canonical": "#0369A1",
+        "tonalRamp": ["#082F49", "#0C4A6E", "#0369A1", "#0284C7", "#0EA5E9", "#38BDF8", "#BAE6FD", "#F0F9FF"]
+      },
+      "amber-tension-dark": {
+        "role": "semantic-warning",
+        "displayName": "Amber Tension Dark",
+        "canonical": "#FBBF24",
+        "tonalRamp": ["#451A03", "#78350F", "#B45309", "#D97706", "#F59E0B", "#FBBF24", "#FDE68A", "#FEF3C7"]
+      },
+      "amber-tension-light": {
+        "role": "semantic-warning",
+        "displayName": "Amber Tension Light",
+        "canonical": "#B45309",
+        "tonalRamp": ["#451A03", "#78350F", "#92400E", "#B45309", "#D97706", "#F59E0B", "#FCD34D", "#FFFBEB"]
+      },
+      "rose-risk-dark": {
+        "role": "semantic-danger",
+        "displayName": "Rose Risk Dark",
+        "canonical": "#FB7185",
+        "tonalRamp": ["#4C0519", "#881337", "#BE123C", "#E11D48", "#F43F5E", "#FB7185", "#FDA4AF", "#FFE4E6"]
+      },
+      "rose-risk-light": {
+        "role": "semantic-danger",
+        "displayName": "Rose Risk Light",
+        "canonical": "#BE123C",
+        "tonalRamp": ["#4C0519", "#881337", "#9F1239", "#BE123C", "#E11D48", "#F43F5E", "#FDA4AF", "#FFF1F2"]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "View Headline",
+        "purpose": "Títulos principales de ruta y encabezados de módulo analítico."
+      },
+      "title": {
+        "displayName": "Matchup & Section Title",
+        "purpose": "Enfrentamientos Local vs Visita, títulos de Sheet y cabeceras de gráfica."
+      },
+      "body": {
+        "displayName": "Analytical Body",
+        "purpose": "Selecciones de mercado, nombres de jugadores y controles interactivos."
+      },
+      "caption": {
+        "displayName": "Tactical Caption (12px floor)",
+        "purpose": "Etiquetas de liga, mercado, ejes de gráficas y chips de filtro."
+      },
+      "metric-hero": {
+        "displayName": "Quantitative Hero Metric",
+        "purpose": "Probabilidad principal del modelo, marcador en vivo y KPIs destacados en tabular-nums."
+      },
+      "metric-data": {
+        "displayName": "Quantitative Data Metric",
+        "purpose": "Cuotas justas, ventaja (edge), ELO, ORtg, xG, córners y tarjetas en tabular-nums."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-card",
+        "value": "0 1px 2px rgba(0, 0, 0, 0.06)",
+        "purpose": "Separación sutil para tarjetas analíticas en modo claro."
+      },
+      {
+        "name": "shadow-overlay",
+        "value": "0 12px 32px rgba(0, 0, 0, 0.28)",
+        "purpose": "Elevación para ResponsiveSheet, Dialog y tooltips de Recharts."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-operate",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Transición rápida (150ms-220ms) de estado y apertura de sheets sin bloquear la lectura."
+      },
+      {
+        "name": "spring-indicator",
+        "value": "spring(stiffness: 420, damping: 34)",
+        "purpose": "Indicador de pestaña activa en navegación con soporte obligatorio para prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      { "name": "mobile-base", "value": "360px" },
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "max-container", "value": "1152px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Botón primario táctil (44px) en Coral Signal para ejecutar simulación o acción principal.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Simular 10,000 escenarios</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px; border-radius: 8px; border: 1px solid transparent; background: #FF6363; color: #07080A; font-family: 'Inter Variable', sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 160ms ease, transform 120ms ease; } .ds-btn-primary:hover { background: #ff7a7a; } .ds-btn-primary:focus-visible { outline: 2px solid #FF6363; outline-offset: 2px; } .ds-btn-primary:active { transform: scale(0.985); }"
+    },
+    {
+      "name": "Secondary Surface Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Botón secundario sobrio para actualizar datos o abrir desglose táctico.",
+      "html": "<button class=\"ds-btn-secondary\" type=\"button\">Ver desglose táctico</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #16181D; color: #F5F5F7; font-family: 'Inter Variable', sans-serif; font-size: 12px; font-weight: 500; cursor: pointer; transition: border-color 160ms ease, background-color 160ms ease, transform 120ms ease; } .ds-btn-secondary:hover { background: #1e2128; border-color: rgba(255,255,255,0.22); } .ds-btn-secondary:focus-visible { outline: 2px solid #FF6363; outline-offset: 2px; } .ds-btn-secondary:active { transform: scale(0.985); }"
+    },
+    {
+      "name": "Tactical Filter Chip",
+      "kind": "chip",
+      "refersTo": "chip-filter-selected",
+      "description": "Chip de filtro accesible (aria-pressed, 44px) con contador tabular.",
+      "html": "<div class=\"ds-chip-group\" role=\"group\" aria-label=\"Filtro de deporte\"><button class=\"ds-chip ds-chip-active\" type=\"button\" aria-pressed=\"true\">Fútbol <span class=\"ds-chip-count\">12</span></button><button class=\"ds-chip\" type=\"button\" aria-pressed=\"false\">NBA <span class=\"ds-chip-count\">5</span></button></div>",
+      "css": ".ds-chip-group { display: flex; gap: 8px; } .ds-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); background: #111216; color: #8E929B; font-family: 'Inter Variable', sans-serif; font-size: 12px; font-weight: 500; cursor: pointer; transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease; } .ds-chip:hover { color: #F5F5F7; border-color: rgba(255,255,255,0.18); } .ds-chip:focus-visible { outline: 2px solid #FF6363; outline-offset: 2px; } .ds-chip:active { transform: scale(0.985); } .ds-chip-active { border-color: rgba(255,99,99,0.6); background: rgba(255,99,99,0.14); color: #FF6363; } .ds-chip-count { padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,0.06); font-family: 'JetBrains Mono Variable', monospace; font-size: 11px; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "1X2 Probability Bar",
+      "kind": "custom",
+      "refersTo": "card-analytical",
+      "description": "Barra protagonista de distribución 1X2 con cuotas justas sin margen en JetBrains Mono.",
+      "html": "<div class=\"ds-prob\"><div class=\"ds-prob-head\"><span>Arsenal <strong class=\"ds-c-home\">54.2%</strong></span><span class=\"ds-c-muted\">Empate <strong>24.8%</strong></span><span><strong class=\"ds-c-away\">21.0%</strong> Chelsea</span></div><div class=\"ds-prob-track\" role=\"img\" aria-label=\"Arsenal 54.2%, Empate 24.8%, Chelsea 21.0%\"><div class=\"ds-prob-seg-home\" style=\"width:54.2%\"></div><div class=\"ds-prob-seg-draw\" style=\"width:24.8%\"></div><div class=\"ds-prob-seg-away\" style=\"width:21.0%\"></div></div><div class=\"ds-prob-odds\"><span>1: 1.85</span><span>X: 4.03</span><span>2: 4.76</span></div></div>",
+      "css": ".ds-prob { background: #111216; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 16px; color: #F5F5F7; font-family: 'Inter Variable', sans-serif; } .ds-prob-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 8px; } .ds-prob-head strong, .ds-prob-odds { font-family: 'JetBrains Mono Variable', monospace; font-variant-numeric: tabular-nums; } .ds-c-home { color: #FF6363; } .ds-c-muted { color: #8E929B; } .ds-c-away { color: #38BDF8; } .ds-prob-track { display: flex; height: 10px; border-radius: 9999px; overflow: hidden; background: #16181D; margin-bottom: 8px; } .ds-prob-seg-home { background: #FF6363; } .ds-prob-seg-draw { background: #64748B; } .ds-prob-seg-away { background: #38BDF8; } .ds-prob-odds { display: flex; justify-content: space-between; font-size: 12px; color: #8E929B; }"
+    },
+    {
+      "name": "Curated Pick Callout",
+      "kind": "card",
+      "refersTo": "callout-pick",
+      "description": "Bloque táctico de selección recomendada con probabilidad protagonista, cuota justa y ventaja positiva.",
+      "html": "<div class=\"ds-pick\" tabindex=\"0\" role=\"button\"><div class=\"ds-pick-left\"><div class=\"ds-pick-match\">Arsenal vs Chelsea</div><div class=\"ds-pick-sel\">Más de 2.5 goles</div><div class=\"ds-pick-meta\">Goles Totales · Confianza Alta</div></div><div class=\"ds-pick-right\"><div class=\"ds-pick-prob\">61.4%</div><div class=\"ds-pick-odd\">1.63 (-159)</div><div class=\"ds-pick-edge\">+4.8% EV</div></div></div>",
+      "css": ".ds-pick { display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #16181D; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 14px 16px; color: #F5F5F7; font-family: 'Inter Variable', sans-serif; cursor: pointer; transition: border-color 160ms ease, background-color 160ms ease; } .ds-pick:hover { border-color: rgba(255,255,255,0.2); background: #1b1e24; } .ds-pick:focus-visible { outline: 2px solid #FF6363; outline-offset: 2px; } .ds-pick:active { transform: scale(0.99); } .ds-pick-match { font-size: 12px; color: #8E929B; margin-bottom: 2px; } .ds-pick-sel { font-size: 14px; font-weight: 700; } .ds-pick-meta { font-size: 12px; color: #8E929B; margin-top: 2px; } .ds-pick-right { text-align: right; font-family: 'JetBrains Mono Variable', monospace; font-variant-numeric: tabular-nums; } .ds-pick-prob { font-size: 18px; font-weight: 700; color: #FF6363; } .ds-pick-odd { font-size: 12px; color: #8E929B; } .ds-pick-edge { font-size: 12px; font-weight: 600; color: #34D399; margin-top: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "El Laboratorio Táctico",
+    "overview": "OGSTATS se diseña como un cuaderno de laboratorio cuantitativo llevado a pantalla: editorial en su respiración espacial, riguroso en su jerarquía matemática y sereno bajo presión en partidos en vivo. Cada superficie opera en modo Operate / Read: la interfaz desaparece detrás de la evidencia estadística (probabilidades Poisson/Dixon-Coles, simulaciones Monte Carlo, curvas Kelly/CLV y diferenciales de bajas WAR) para que el analista lea el valor real de un vistazo, tanto en un teléfono de 360px a una mano como en un monitor de escritorio.\n\nRechazamos explícitamente tres anti-referencias visuales: (1) la estética estridente de casas de apuestas y casinos (banners promocionales, verdes neón saturados, urgencia artificial o cuotas parpadeantes), (2) la compresión claustrofóbica de micro-texto por debajo de 12px que obliga a hacer zoom para distinguir una probabilidad de una cuota justa, y (3) la fragmentación cromática por pantallas donde vistas secundarias adoptan acentos ajenos como teal. En OGSTATS existe una sola identidad visual coherente en las siete rutas.",
+    "keyCharacteristics": [
+      "Respiración editorial-analítica: Separación generosa entre bloques (20px–24px) para que las barras de probabilidad 1X2, los callouts de picks y las gráficas de calibración sean los protagonistas visuales.",
+      "Un solo acento de marca con cumplimiento WCAG AA: Coral Cuantitativo en modo oscuro y Carmesí Táctico oscurecido en modo claro (≥ 4.5:1 garantizado sobre superficies claras), eliminando acentos teal heredados.",
+      "Disciplina numérica estricta: Toda probabilidad, cuota decimal/americana, marcador, ELO, ORtg, ROI, drawdown y porcentaje se compone en JetBrains Mono Variable con tabular-nums.",
+      "Ergonomía Mobile-First sin excepciones: Diseño concebido desde 360px–430px hacia 1152px (max-w-6xl), objetivos táctiles reales de 44×44px, cero scroll horizontal de página y desgloses profundos en ResponsiveSheet.",
+      "Voz de marca objetiva y transparente: Micro-copy en español claro, preciso y estadístico (\"Cuota justa\", \"Ventaja estimada\", \"Impacto de bajas\", Local vs Visita), nunca jerga engañosa ni promesas de ganancia."
+    ],
+    "rules": [
+      {
+        "name": "The One Brand Accent Rule",
+        "body": "Ninguna ruta ni componente introduce acentos teal, indigo o purple por cuenta propia; la identidad interactiva pertenece exclusivamente a Coral/Crimson Signal y las señales de datos usan únicamente los cuatro tokens semánticos (positive, info/away, warning, live/risk).",
+        "section": "colors"
+      },
+      {
+        "name": "The Dual-Theme Tooltip Rule",
+        "body": "Ninguna gráfica de Recharts ni tarjeta flotante incrusta colores hexadecimales oscuros fijos; todo tooltip, grilla y leyenda consume variables CSS semánticas (--popover, --popover-foreground, --border, --chart-*) para mantener legibilidad nativa tanto en modo oscuro como en modo claro.",
+        "section": "colors"
+      },
+      {
+        "name": "The Color-Never-Alone Rule",
+        "body": "Ningún resultado (Cumplió / No cumplió, EV+, EN VIVO, series de gráficas) depende únicamente de verde vs rojo; siempre va acompañado de signo (+/-), etiqueta textual, glifo semántico (CheckCircle2, XCircle, Radio) o diferenciación de trazo.",
+        "section": "colors"
+      },
+      {
+        "name": "The Single-Nested Box Rule",
+        "body": "Dentro de una tarjeta (--card) solo se permite un nivel adicional de contenedor enmarcado (callout). Evitamos anidar cajas con borde dentro de cajas con borde dentro de otra tarjeta, sustituyendo sub-cajas por divisores horizontales sutiles (border-border/60) y espacio en blanco.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do mostrar siempre los enfrentamientos con el formato Local vs Visita (usando formatMatchup / normalizeMatchup).",
+      "Do aplicar font-mono (JetBrains Mono Variable) y tabular-nums en toda cuota, probabilidad, marcador, ELO, ORtg, ROI, drawdown y porcentaje.",
+      "Do garantizar un área táctil mínima de 44×44px (min-h-11 min-w-11) en todos los botones, chips, filas clicables e inputs en viewports móviles (< 768px), y tamaño de fuente 16px (text-base sm:text-sm) en <input> y <select> móviles para evitar auto-zoom en iOS.",
+      "Do envolver la aplicación en <MotionConfig reducedMotion=\"user\"> y limitar las animaciones a transform y opacity con duraciones ágiles (150ms–250ms), propias de una herramienta en modo Operate.",
+      "Do convertir tablas de 5+ columnas en tarjetas apiladas o listas compactas con ResponsiveSheet en pantallas < 768px.",
+      "Do mantener contraste mínimo WCAG AA 4.5:1 en todo texto informativo tanto en modo oscuro como en modo claro (#C92A33, #047857, #0369A1, #B45309 sobre fondos claros)."
+    ],
+    "donts": [
+      "Don't usar jamás el símbolo @ para separar equipos (Visita @ Local está prohibido en toda la interfaz).",
+      "Don't usar clases teal-* ni colores hexadecimales fijos (bg-[#111216], text-[#F5F5F7]) dentro de componentes .tsx o tooltips de gráficas; usa siempre tokens semánticos de index.css.",
+      "Don't aplicar whileHover o whileTap a contenedores <article> que no tengan manejador onClick y soporte de teclado completo.",
+      "Don't usar tamaños inferiores a 12px (text-[10px]) para probabilidades, ventajas (edge_pct), horas de partido o métricas esperadas (xG, córners, tarjetas).",
+      "Don't usar role=\"tablist\" / role=\"tab\" en barras de chips que filtran listas sin paneles tabpanel ni navegación con flechas; usa role=\"group\" con aria-pressed.",
+      "Don't modificar contratos o nombres de propiedades JSON definidos en frontend/src/types/api.ts ni editar ogstats/ durante tareas de diseño frontend."
+    ]
+  }
+}

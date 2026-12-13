@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useOutlet } from "react-router-dom";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
   BarChart3,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { ResponsiveSheet } from "@/components/shared/ResponsiveSheet";
+import { OgstatsMark } from "@/components/ui/OgstatsMark";
 import {
   Sheet,
   SheetContent,
@@ -47,6 +49,23 @@ const MORE_NAV_ITEMS: NavItem[] = [
 
 const ALL_NAV_ITEMS: NavItem[] = [...PRIMARY_NAV_ITEMS, ...MORE_NAV_ITEMS];
 
+const ROUTE_VARIANTS = {
+  enter: { opacity: 0, y: 4 },
+  center: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: -2 },
+};
+
+const ROUTE_TRANSITION = {
+  duration: 0.16,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+
+const INDICATOR_TRANSITION = {
+  type: "spring" as const,
+  stiffness: 420,
+  damping: 34,
+};
+
 export interface AppShellProps {
   children?: ReactNode;
 }
@@ -56,6 +75,7 @@ export function AppShell({ children }: AppShellProps) {
   const [legalOpen, setLegalOpen] = useState(false);
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
+  const outlet = useOutlet();
 
   const isMoreRouteActive = MORE_NAV_ITEMS.some((item) =>
     location.pathname.startsWith(item.to)
@@ -63,16 +83,14 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <div className="flex min-h-dvh w-full max-w-full flex-col overflow-x-hidden bg-background text-foreground">
-      <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 md:h-16">
+      <header className="sticky top-0 z-30 border-b border-border bg-background">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4">
           <NavLink
             to="/"
             end
-            className="flex min-h-11 items-center gap-2 font-heading text-base font-bold tracking-tight"
+            className="flex min-h-11 items-center gap-2 font-heading text-sm font-semibold tracking-tight text-foreground"
           >
-            <span className="inline-flex size-7 items-center justify-center rounded-lg bg-teal-700 text-xs font-extrabold text-white">
-              OG
-            </span>
+            <OgstatsMark />
             <span>OGSTATS</span>
           </NavLink>
 
@@ -89,15 +107,26 @@ export function AppShell({ children }: AppShellProps) {
                   end={item.end}
                   className={({ isActive }) =>
                     cn(
-                      "inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
+                      "relative z-0 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.985]",
                       isActive
-                        ? "bg-teal-700/10 text-teal-700 dark:bg-teal-500/15 dark:text-teal-400"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
                     )
                   }
                 >
-                  <Icon className="size-4" />
-                  <span>{item.label}</span>
+                  {({ isActive }) => (
+                    <>
+                      {isActive ? (
+                        <motion.span
+                          layoutId="active-nav-pill"
+                          transition={INDICATOR_TRANSITION}
+                          className="absolute inset-0 -z-10 rounded-md border border-border bg-secondary"
+                        />
+                      ) : null}
+                      <Icon className="size-3.5" />
+                      <span>{item.label}</span>
+                    </>
+                  )}
                 </NavLink>
               );
             })}
@@ -109,7 +138,7 @@ export function AppShell({ children }: AppShellProps) {
             aria-label={
               theme === "dark" ? "Activar tema claro" : "Activar tema oscuro"
             }
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors active:scale-[0.985] hover:bg-muted hover:text-foreground"
           >
             {theme === "dark" ? (
               <Sun className="size-5" />
@@ -120,8 +149,19 @@ export function AppShell({ children }: AppShellProps) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-4 pb-6 md:py-6">
-        {children ?? <Outlet />}
+      <main className="mx-auto w-full max-w-6xl flex-1 overflow-x-hidden px-4 pt-5 pb-8 md:px-6 md:py-7">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={location.pathname}
+            variants={ROUTE_VARIANTS}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={ROUTE_TRANSITION}
+          >
+            {children ?? outlet}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       <footer
@@ -144,7 +184,7 @@ export function AppShell({ children }: AppShellProps) {
           <button
             type="button"
             onClick={() => setLegalOpen(true)}
-            className="inline-flex min-h-11 shrink-0 items-center self-start font-medium text-foreground underline underline-offset-4 hover:text-teal-600 sm:self-center dark:hover:text-teal-400"
+            className="inline-flex min-h-11 shrink-0 cursor-pointer items-center self-start font-medium text-foreground underline underline-offset-4 active:scale-[0.985] hover:text-primary sm:self-center"
           >
             Aviso completo
           </button>
@@ -153,7 +193,7 @@ export function AppShell({ children }: AppShellProps) {
 
       <nav
         aria-label="Barra de navegación inferior"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background pb-[env(safe-area-inset-bottom)] md:hidden"
       >
         <div className="mx-auto grid h-16 max-w-lg grid-cols-5 items-center px-1">
           {PRIMARY_NAV_ITEMS.map((item) => {
@@ -165,15 +205,26 @@ export function AppShell({ children }: AppShellProps) {
                 end={item.end}
                 className={({ isActive }) =>
                   cn(
-                    "flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors",
+                    "relative flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium transition-colors active:scale-[0.985]",
                     isActive
-                      ? "text-teal-700 dark:text-teal-400"
+                      ? "text-primary"
                       : "text-muted-foreground hover:text-foreground"
                   )
                 }
               >
-                <Icon className="size-5" />
-                <span>{item.label}</span>
+                {({ isActive }) => (
+                  <>
+                    {isActive ? (
+                      <motion.span
+                        layoutId="active-tab-dot"
+                        transition={INDICATOR_TRANSITION}
+                        className="absolute top-1 h-0.5 w-6 rounded-full bg-primary"
+                      />
+                    ) : null}
+                    <Icon className="size-5" />
+                    <span>{item.label}</span>
+                  </>
+                )}
               </NavLink>
             );
           })}
@@ -184,12 +235,19 @@ export function AppShell({ children }: AppShellProps) {
             aria-expanded={moreOpen}
             aria-label="Más secciones"
             className={cn(
-              "flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors",
+              "relative flex min-h-11 min-w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium transition-colors active:scale-[0.985]",
               isMoreRouteActive
-                ? "text-teal-700 dark:text-teal-400"
+                ? "text-primary"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
+            {isMoreRouteActive ? (
+              <motion.span
+                layoutId="active-tab-dot"
+                transition={INDICATOR_TRANSITION}
+                className="absolute top-1 h-0.5 w-6 rounded-full bg-primary"
+              />
+            ) : null}
             <Menu className="size-5" />
             <span>Más</span>
           </button>
@@ -218,10 +276,10 @@ export function AppShell({ children }: AppShellProps) {
                   onClick={() => setMoreOpen(false)}
                   className={({ isActive }) =>
                     cn(
-                      "flex min-h-12 items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors",
+                      "flex min-h-12 items-center gap-3 rounded-lg border px-4 py-2.5 text-sm font-medium transition-colors",
                       isActive
-                        ? "bg-teal-700/10 text-teal-700 dark:bg-teal-500/15 dark:text-teal-400"
-                        : "text-foreground hover:bg-muted"
+                        ? "border-primary/40 bg-primary/10 text-primary"
+                        : "border-transparent text-foreground hover:bg-secondary"
                     )
                   }
                 >

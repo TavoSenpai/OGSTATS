@@ -1,7 +1,8 @@
 """Real-Time In-Play Match Progression Engine (Conditional Poisson & Negative Binomial)."""
 
 import math
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Optional
 
 from ogstats.domain.entities import LiveMatchState
 
@@ -120,7 +121,9 @@ class LiveProgressionEngine:
                 )
 
         exact_scores.sort(key=lambda s: s["probability"], reverse=True)
+        under_1_5 = max(0.0, 1.0 - over_1_5)
         under_2_5 = max(0.0, 1.0 - over_2_5)
+        under_3_5 = max(0.0, 1.0 - over_3_5)
         btts_no = max(0.0, 1.0 - btts_yes)
 
         live_prediction = {
@@ -150,12 +153,16 @@ class LiveProgressionEngine:
             "goals_markets": {
                 "over_1_5": round(over_1_5, 4),
                 "over_1_5_pct": f"{over_1_5 * 100:.1f}%",
+                "under_1_5": round(under_1_5, 4),
+                "under_1_5_pct": f"{under_1_5 * 100:.1f}%",
                 "over_2_5": round(over_2_5, 4),
                 "over_2_5_pct": f"{over_2_5 * 100:.1f}%",
                 "under_2_5": round(under_2_5, 4),
                 "under_2_5_pct": f"{under_2_5 * 100:.1f}%",
                 "over_3_5": round(over_3_5, 4),
                 "over_3_5_pct": f"{over_3_5 * 100:.1f}%",
+                "under_3_5": round(under_3_5, 4),
+                "under_3_5_pct": f"{under_3_5 * 100:.1f}%",
                 "btts_yes": round(btts_yes, 4),
                 "btts_yes_pct": f"{btts_yes * 100:.1f}%",
                 "btts_no": round(btts_no, 4),
@@ -163,6 +170,7 @@ class LiveProgressionEngine:
             },
             "top_exact_scores": exact_scores[:6],
             "score_matrix": pre_prediction["score_matrix"],
+            **({"first_half": pre_prediction["first_half"]} if "first_half" in pre_prediction else {}),
         }
 
         # 4. Conditional Live Corners
@@ -311,3 +319,152 @@ class LiveProgressionEngine:
             "corners": live_corners,
             "cards": live_cards,
         }
+
+
+_LINE_NUMBER_RE = re.compile(r"(\d+(?:\.\d+)?)")
+
+
+def _extract_pick_line(pick: Dict[str, Any]) -> Optional[float]:
+    sel = str(pick.get("selection") or "")
+    m = _LINE_NUMBER_RE.search(sel)
+    if m:
+        try:
+            return float(m.group(1))
+        except ValueError:
+            pass
+    pid = str(pick.get("id") or "")
+    tail = pid.split("_")[-1]
+    try:
+        return float(tail)
+    except ValueError:
+        return None
+
+
+def is_live_pick_valid(
+    pick: Dict[str, Any],
+    live_progression: Optional[Dict[str, Any]],
+    *,
+    min_live_odd: float = 1.38,
+    max_live_minute: int = 78,
+) -> bool:
+    """
+    Strict validator for in-play ('in') football picks.
+    Rejects already-hit/settled markets, lost under/BTTS markets, expired 1H markets,
+    late-game locks (>= 78'), and low-value odds (< 1.38).
+    """
+    if not live_progression or not live_progression.get("is_live"):
+        return False
+
+    minute = int(live_progression.get("minute") or 0)
+    period = int(live_progression.get("period") or 1)
+    phase = str(live_progression.get("phase_label") or "").lower()
+    score = live_progression.get("score") or {}
+    home_score = int(score.get("home") or 0)
+    away_score = int(score.get("away") or 0)
+    total_goals = home_score + away_score
+    live_stats = live_progression.get("live_stats") or {}
+
+    if minute >= max_live_minute:
+        return False
+
+    fair_odd = pick.get("fair_odd")
+    if fair_odd is not None and float(fair_odd) < min_live_odd:
+        return False
+
+    pid = str(pick.get("id") or "")
+    cat = str(pick.get("category") or "")
+    sel = str(pick.get("selection") or "")
+    mkt_lbl = str(pick.get("market_label") or "")
+
+    is_ht = cat == "1er Tiempo" or pid.startswith("ht_") or "1T " in sel
+    if is_ht:
+        if (
+            period >= 2
+            or minute >= 45
+            or "descanso" in phase
+            or "2ª" in phase
+            or "2t" in phase
+            or "final" in phase
+        ):
+            return False
+        if pid in ("ht_goals_o05", "ht_goals_o15", "ht_goals_u15") or (
+            "Más de" in sel or "Menos de" in sel
+        ):
+            ht_line = _extract_pick_line(pick)
+            if ht_line is not None and total_goals > ht_line:
+                return False
+
+    if pid in ("goals_btts_yes", "goals_btts_no") or "Ambos" in mkt_lbl or "Ambos" in sel:
+        if home_score > 0 and away_score > 0:
+            return False
+
+    if (
+        pid in ("goals_o15", "goals_o25", "goals_o35", "goals_u25", "goals_u35")
+        or (cat == "Goles" and ("Más de" in sel or "Menos de" in sel))
+    ):
+        line_map = {"goals_o15": 1.5, "goals_o25": 2.5, "goals_u25": 2.5, "goals_o35": 3.5, "goals_u35": 3.5}
+        g_line = line_map.get(pid) if pid in line_map else _extract_pick_line(pick)
+        if g_line is not None and total_goals > g_line:
+            return False
+
+    if cat == "Córners" or pid.startswith("corners_"):
+        if "corners_home" in live_stats or "corners_away" in live_stats:
+            cur_corners = int(live_stats.get("corners_home") or 0) + int(live_stats.get("corners_away") or 0)
+            c_line = _extract_pick_line(pick)
+            if c_line is not None and cur_corners > c_line:
+                return False
+
+    if cat == "Tarjetas" or pid.startswith("cards_"):
+        if live_stats:
+            cur_cards = (
+                int(live_stats.get("yellow_cards_home") or 0)
+                + int(live_stats.get("yellow_cards_away") or 0)
+                + int(live_stats.get("red_cards_home") or 0)
+                + int(live_stats.get("red_cards_away") or 0)
+            )
+            k_line = _extract_pick_line(pick)
+            if k_line is not None and cur_cards > k_line:
+                return False
+
+    return True
+
+
+def is_live_nba_pick_valid(
+    pick: Dict[str, Any],
+    live: Optional[Dict[str, Any]],
+    *,
+    min_live_odd: float = 1.38,
+) -> bool:
+    """Strict validator for in-play ('in') NBA picks."""
+    if not live:
+        return False
+
+    fair_odd = pick.get("fair_odd")
+    if fair_odd is not None and float(fair_odd) < min_live_odd:
+        return False
+
+    period = int(live.get("period") or 1)
+    elapsed = float(live.get("elapsed_minutes") or 0.0)
+    home_score = int(live.get("home_score") or 0)
+    away_score = int(live.get("away_score") or 0)
+    diff = abs(home_score - away_score)
+    detail = str(live.get("detail") or live.get("display_clock") or "").lower()
+
+    if period >= 4 and (elapsed >= 42.0 or diff >= 18):
+        return False
+    if period >= 4 and diff >= 12 and elapsed >= 39.0:
+        return False
+
+    pid = str(pick.get("id") or "")
+    cat = str(pick.get("category") or "")
+    sel = str(pick.get("selection") or "")
+    if cat == "1ra Mitad" or pid == "nba_1h_ml" or sel.startswith("1H "):
+        if period >= 3 or elapsed >= 24.0 or "halftime" in detail or "descanso" in detail:
+            return False
+
+    if pid == "nba_total" or "Más de" in sel or "Menos de" in sel:
+        pts_line = _extract_pick_line(pick)
+        if pts_line is not None and (home_score + away_score) > pts_line:
+            return False
+
+    return True

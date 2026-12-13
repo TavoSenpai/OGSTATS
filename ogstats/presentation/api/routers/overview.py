@@ -3,7 +3,7 @@
 import os
 from typing import Optional
 from fastapi import APIRouter, Query
-from ogstats.core.config import get_lan_ipv4
+from ogstats.core.config import get_lan_ipv4, settings
 from ogstats.presentation.api.dependencies import overview_service
 
 router = APIRouter(prefix="/api/overview", tags=["Bienvenida y Destacados"])
@@ -19,8 +19,15 @@ async def get_welcome_overview(
 
 @router.get("/mobile-info")
 async def get_mobile_connection_info():
-    ip = get_lan_ipv4()
     port = int(os.getenv("OGSTATS_PORT", "8000"))
+    if settings.is_production:
+        return {
+            "lan_ip": "",
+            "port": port,
+            "lan_url": "",
+            "is_lan_available": False,
+        }
+    ip = get_lan_ipv4()
     return {
         "lan_ip": ip,
         "port": port,

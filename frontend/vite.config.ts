@@ -18,8 +18,8 @@ export default defineConfig({
           "Plataforma cuantitativa e informativa de análisis estadístico deportivo.",
         display: "standalone",
         lang: "es",
-        theme_color: "#0F766E",
-        background_color: "#0B1120",
+        theme_color: "#07080A",
+        background_color: "#07080A",
         icons: [
           {
             src: "/favicon.svg",
@@ -55,7 +55,7 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   server: {

@@ -5,8 +5,10 @@ import re
 import time
 from typing import Dict, Any, List, Optional, Tuple
 
+from fastapi import HTTPException
+
 from ogstats.core.config import LEAGUE_CATALOG, get_current_local_date
-from ogstats.core.timezone import canonical_tz_name, user_today
+from ogstats.core.timezone import canonical_tz_name, user_today, utc_iso_to_user_time
 from ogstats.core.exceptions import MatchNotFoundError
 from ogstats.domain.entities import MatchFixture, TeamTacticalProfile
 from ogstats.engines import (
@@ -21,6 +23,7 @@ from ogstats.engines import (
     PicksRecommendationEngine,
     LiveProgressionEngine,
 )
+from ogstats.engines.statistical_guards import compute_zscore_regression
 from ogstats.infrastructure.repositories.knowledge_base import StatisticalKnowledgeRepository
 from ogstats.infrastructure.providers.open_sports_gateway import OpenSportsGateway
 
@@ -47,6 +50,9 @@ class MatchAnalysisService:
         self.live_engine = LiveProgressionEngine()
         self._hydrated_matches: Dict[int, Tuple[MatchFixture, TeamTacticalProfile, TeamTacticalProfile]] = {}
         self._calib_cache: Optional[Tuple[float, Dict[str, float]]] = None
+        self._temp_cache: Optional[Tuple[float, Dict[str, float]]] = None
+        self._platt_cache: Optional[Tuple[float, Any]] = None
+        self._killed_cache: Optional[Tuple[float, Any]] = None
 
     def _get_calibration_factors(self) -> Dict[str, float]:
         if self.ledger is None or not hasattr(self.ledger, "get_category_calibration"):
@@ -59,6 +65,66 @@ class MatchAnalysisService:
             return factors
         except Exception:
             return {}
+
+    def _get_platt_calibrator(self) -> Any:
+        if self.ledger is None or not hasattr(self.ledger, "get_platt_calibrator"):
+            return None
+        if self._platt_cache and (time.time() - self._platt_cache[0]) < 120:
+            return self._platt_cache[1]
+        try:
+            cal = self.ledger.get_platt_calibrator("football")
+            self._platt_cache = (time.time(), cal)
+            return cal
+        except Exception:
+            return None
+
+    def _get_killed_categories(self) -> Any:
+        if self.ledger is None or not hasattr(self.ledger, "get_killed_categories"):
+            return None
+        if self._killed_cache and (time.time() - self._killed_cache[0]) < 120:
+            return self._killed_cache[1]
+        try:
+            killed = self.ledger.get_killed_categories("football")
+            self._killed_cache = (time.time(), killed)
+            return killed
+        except Exception:
+            return None
+
+    def _get_calibration_temperatures(self) -> Dict[str, float]:
+        if self.ledger is None or not hasattr(self.ledger, "get_calibration_temperatures"):
+            return {}
+        if self._temp_cache and (time.time() - self._temp_cache[0]) < 120:
+            return self._temp_cache[1]
+        try:
+            temps = self.ledger.get_calibration_temperatures("football")
+            self._temp_cache = (time.time(), temps)
+            return temps
+        except Exception:
+            return {}
+
+    def _get_platt_calibrator(self) -> Any:
+        if self.ledger is None or not hasattr(self.ledger, "get_platt_calibrator"):
+            return None
+        if self._platt_cache and (time.time() - self._platt_cache[0]) < 120:
+            return self._platt_cache[1]
+        try:
+            cal = self.ledger.get_platt_calibrator("football")
+            self._platt_cache = (time.time(), cal)
+            return cal
+        except Exception:
+            return None
+
+    def _get_killed_categories(self) -> Any:
+        if self.ledger is None or not hasattr(self.ledger, "get_killed_categories"):
+            return None
+        if self._killed_cache and (time.time() - self._killed_cache[0]) < 120:
+            return self._killed_cache[1]
+        try:
+            killed = self.ledger.get_killed_categories("football")
+            self._killed_cache = (time.time(), killed)
+            return killed
+        except Exception:
+            return None
 
     @staticmethod
     def _form_momentum_multiplier(form_str: Optional[str]) -> float:
@@ -79,6 +145,11 @@ class MatchAnalysisService:
         hg, ag = int(ls.home_score), int(ls.away_score)
         tot = hg + ag
         base = f"{hg}-{ag}"
+        if pick_key in ("outcome_dnb_home", "outcome_dnb_away"):
+            if hg == ag:
+                return "void", f"Empate {base} (reembolsado)"
+            won = (hg > ag) if pick_key == "outcome_dnb_home" else (ag > hg)
+            return ("won" if won else "lost"), f"Final {base}"
         simple = {
             "outcome_home": hg > ag, "outcome_away": ag > hg,
             "outcome_1x": hg >= ag, "outcome_x2": ag >= hg,
@@ -171,6 +242,7 @@ class MatchAnalysisService:
         manual_mu_away: Optional[float] = None,
         home_profile_override: Optional[TeamTacticalProfile] = None,
         away_profile_override: Optional[TeamTacticalProfile] = None,
+        tz: Optional[str] = None,
     ) -> Dict[str, Any]:
         code = fixture.league_code.upper()
         league_meta = LEAGUE_CATALOG.get(code, LEAGUE_CATALOG["PL"])
@@ -195,6 +267,20 @@ class MatchAnalysisService:
             if manual_mu_away is not None
             else league_meta.avg_away_goals * away_prof.attack_strength * home_prof.defense_weakness * a_mom
         )
+        h_rec_goals = [
+            float(g.get("home_goals") or 0) if g.get("was_home", True) else float(g.get("away_goals") or 0)
+            for g in (fixture.home_recent_games or [])
+        ]
+        a_rec_goals = [
+            float(g.get("home_goals") or 0) if g.get("was_home", True) else float(g.get("away_goals") or 0)
+            for g in (fixture.away_recent_games or [])
+        ]
+        z_gh, damp_gh = compute_zscore_regression(h_rec_goals, tactical_lh, 0.85)
+        z_ga, damp_ga = compute_zscore_regression(a_rec_goals, tactical_ma, 0.85)
+        if manual_lambda_home is None:
+            tactical_lh *= damp_gh
+        if manual_mu_away is None:
+            tactical_ma *= damp_ga
         h2h_records = (
             fixture.h2h_history
             if fixture.h2h_history
@@ -271,10 +357,16 @@ class MatchAnalysisService:
             "active_unavailable_ids": absence_report["unavailable_ids"],
         }
 
-        # 3. Corners Analytics (Negative Binomial)
+        # 3. Corners Analytics (Negative Binomial) with Z-score mean reversion
+        base_ch = absence_report["adjusted"]["corners_home"]
+        base_ca = absence_report["adjusted"]["corners_away"]
+        h_rec_corners = [float(g["corners"]) for g in (fixture.home_recent_games or []) if g.get("corners") is not None]
+        a_rec_corners = [float(g["corners"]) for g in (fixture.away_recent_games or []) if g.get("corners") is not None]
+        z_ch, damp_ch = compute_zscore_regression(h_rec_corners, base_ch + base_ca, 2.2)
+        z_ca, damp_ca = compute_zscore_regression(a_rec_corners, base_ch + base_ca, 2.2)
         corners_analysis = self.corners_engine.analyze_corners(
-            home_corners_exp=absence_report["adjusted"]["corners_home"],
-            away_corners_exp=absence_report["adjusted"]["corners_away"],
+            home_corners_exp=base_ch * damp_ch,
+            away_corners_exp=base_ca * damp_ca,
             home_win_prob=p1_adj,
             away_win_prob=p2_adj,
         )
@@ -342,8 +434,19 @@ class MatchAnalysisService:
             away_form=fixture.away_form,
             market_odds=fixture.market_odds,
             calibration_factors=self._get_calibration_factors(),
+            calibration_temperatures=self._get_calibration_temperatures(),
+            platt_calibrator=self._get_platt_calibrator(),
+            killed_categories=self._get_killed_categories(),
+            regression_signals={
+                "goals_z_home": z_gh,
+                "goals_z_away": z_ga,
+                "corners_z_home": z_ch,
+                "corners_z_away": z_ca,
+            },
+            league_code=code,
             home_recent_games=fixture.home_recent_games,
             away_recent_games=fixture.away_recent_games,
+            live_progression=live_progression_payload,
         )
 
         local_d_str = fixture.local_date
@@ -390,6 +493,7 @@ class MatchAnalysisService:
             "id": fixture.id,
             "league_code": code,
             "league_name": league_meta.name,
+            "league_logo": fixture.league_logo,
             "stage": fixture.stage,
             "status_state": fixture.status_state,
             "final_score": final_score_payload,
@@ -400,10 +504,13 @@ class MatchAnalysisService:
             "referee_is_official": fixture.referee_is_official,
             "date": fixture.utc_date,
             "local_date": local_d_str,
+            "local_time": (utc_iso_to_user_time(fixture.utc_date, tz) or None) if fixture.time_valid else None,
             "time_valid": fixture.time_valid,
             "is_high_stakes": fixture.is_derby_or_high_stakes,
             "home_team": home_prof.name,
             "away_team": away_prof.name,
+            "home_logo": fixture.home_logo,
+            "away_logo": fixture.away_logo,
             "short_names": {
                 "home": home_prof.short_name,
                 "away": away_prof.short_name,
@@ -443,8 +550,14 @@ class MatchAnalysisService:
     ) -> Dict[str, Any]:
         code = league_code.upper()
         tz_key = canonical_tz_name(tz)
-        effective_from = from_date or user_today(tz_key)
-        effective_to = to_date if (to_date and to_date >= effective_from) else None
+        today_user = user_today(tz_key)
+        effective_from = from_date or today_user
+        if to_date is not None and to_date < effective_from:
+            raise HTTPException(
+                status_code=422,
+                detail="Rango de fechas inválido: to_date no puede ser menor que from_date.",
+            )
+        effective_to = to_date
         league_meta = LEAGUE_CATALOG.get(code, LEAGUE_CATALOG["PL"])
 
         fixtures, is_demo, source = await self.gateway.get_fixtures(
@@ -468,6 +581,7 @@ class MatchAnalysisService:
                     include_absences=include_absences,
                     home_profile_override=h_prof,
                     away_profile_override=a_prof,
+                    tz=tz_key,
                 )
             )
 
@@ -475,19 +589,68 @@ class MatchAnalysisService:
             for r in reports:
                 if r["status_state"] != "pre":
                     continue
+                mkt_o = r.get("market_odds") or {}
+                book_o = mkt_o.get("book_odds") or {}
+                odds_map: Dict[str, float] = {}
+                for k_pick, mkt_key in (
+                    ("outcome_home", "home_win"),
+                    ("outcome_away", "away_win"),
+                    ("outcome_draw", "draw"),
+                    ("goals_o15", "over_1_5"),
+                    ("goals_o25", "over_2_5"),
+                    ("goals_u25", "under_2_5"),
+                    ("goals_o35", "over_3_5"),
+                ):
+                    bv = book_o.get(mkt_key)
+                    if bv is not None and float(bv) > 1.01:
+                        odds_map[k_pick] = round(float(bv), 4)
+                    else:
+                        pv = mkt_o.get(mkt_key)
+                        if pv is not None and 0.01 < float(pv) < 0.99:
+                            odds_map[k_pick] = round(1.0 / float(pv), 4)
+                if mkt_o.get("home_win") and mkt_o.get("draw"):
+                    p1x = float(mkt_o["home_win"]) + float(mkt_o["draw"])
+                    if 0.01 < p1x < 0.99:
+                        odds_map["outcome_1x"] = round(1.0 / p1x, 4)
+                if mkt_o.get("away_win") and mkt_o.get("draw"):
+                    px2 = float(mkt_o["away_win"]) + float(mkt_o["draw"])
+                    if 0.01 < px2 < 0.99:
+                        odds_map["outcome_x2"] = round(1.0 / px2, 4)
+
+                mid = int(r["id"])
+                if self.ledger.has_match("football", mid):
+                    if odds_map and hasattr(self.ledger, "update_closing_odds"):
+                        self.ledger.update_closing_odds("football", mid, odds_map)
+                    continue
                 official_picks = [
                     {
                         "id": pk["id"], "category": pk["category"], "market": pk["market_label"],
                         "selection": pk["selection"], "probability": pk["probability"],
+                        "raw_probability": pk.get("raw_probability", pk["probability"]),
                         "fair_odd": pk["fair_odd"], "confidence": pk["confidence_label"],
+                        "published": True,
+                        "opening_market_odds": odds_map.get(str(pk["id"])),
                     }
                     for pk in r["recommended_picks"]
                     if pk.get("is_official")
-                ]
-                if official_picks:
+                ][:2]
+                shadow_picks = [
+                    {
+                        "id": pk["id"], "category": pk["category"], "market": pk["market_label"],
+                        "selection": pk["selection"], "probability": pk["probability"],
+                        "raw_probability": pk.get("raw_probability", pk["probability"]),
+                        "fair_odd": pk["fair_odd"], "confidence": pk["confidence_label"],
+                        "published": False,
+                        "opening_market_odds": odds_map.get(str(pk["id"])),
+                    }
+                    for pk in r["recommended_picks"]
+                    if not pk.get("is_official")
+                ][:2]
+                picks_to_record = official_picks + shadow_picks
+                if picks_to_record:
                     self.ledger.record_match_picks(
-                        "football", code, int(r["id"]), r["home_team"], r["away_team"], r["date"],
-                        official_picks,
+                        "football", code, mid, r["home_team"], r["away_team"], r["date"],
+                        picks_to_record,
                     )
 
         # If exact/bounded date returned 0 active (pre/in) matches, hint when the next upcoming match is
@@ -495,7 +658,7 @@ class MatchAnalysisService:
         next_match_date: Optional[str] = None
         if not has_active and effective_to is not None:
             upcoming, _, _ = await self.gateway.get_fixtures(
-                code, from_date=effective_from, to_date=None, tz=tz_key
+                code, from_date=max(effective_from, today_user), to_date=None, tz=tz_key
             )
             if upcoming:
                 next_match_date = upcoming[0].local_date or upcoming[0].utc_date[:10]
@@ -593,3 +756,10 @@ class MatchAnalysisService:
             manual_lambda_home=lambda_home,
             manual_mu_away=mu_away,
         )
+
+    async def get_past_match_stats(
+        self,
+        match_id: str,
+        league_code: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return await self.gateway.get_past_match_stats(match_id, league_code=league_code)

@@ -30,22 +30,22 @@ export function ProbabilityBar1X2({
   const awayWidth = toPercentWidth(probabilities.away_win);
 
   return (
-    <div className={cn("space-y-1.5", className)}>
+    <div className={cn("space-y-2", className)}>
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="min-w-0 truncate font-medium text-foreground">
           <span>{homeLabel}</span>{" "}
-          <span className="font-semibold text-teal-600 tabular-nums dark:text-teal-400">
+          <span className="font-mono font-semibold text-primary tabular-nums">
             {probabilities.home_win_pct}
           </span>
         </div>
         <div className="shrink-0 text-center text-muted-foreground">
           <span>Empate</span>{" "}
-          <span className="font-semibold text-foreground tabular-nums">
+          <span className="font-mono font-semibold text-foreground tabular-nums">
             {probabilities.draw_pct}
           </span>
         </div>
         <div className="min-w-0 truncate text-right font-medium text-foreground">
-          <span className="font-semibold text-sky-600 tabular-nums dark:text-sky-400">
+          <span className="font-mono font-semibold text-signal-info tabular-nums">
             {probabilities.away_win_pct}
           </span>{" "}
           <span>{awayLabel}</span>
@@ -58,21 +58,21 @@ export function ProbabilityBar1X2({
         aria-label={`Probabilidades 1X2: ${homeLabel} ${probabilities.home_win_pct}, Empate ${probabilities.draw_pct}, ${awayLabel} ${probabilities.away_win_pct}`}
       >
         <div
-          className="h-full bg-teal-600 transition-[width] duration-300 dark:bg-teal-500"
+          className="h-full bg-prob-home"
           style={{ width: `${homeWidth}%` }}
         />
         <div
-          className="h-full bg-slate-400 transition-[width] duration-300 dark:bg-slate-500"
+          className="h-full bg-prob-draw"
           style={{ width: `${drawWidth}%` }}
         />
         <div
-          className="h-full bg-sky-600 transition-[width] duration-300 dark:bg-sky-500"
+          className="h-full bg-prob-away"
           style={{ width: `${awayWidth}%` }}
         />
       </div>
 
       {showFairOdds ? (
-        <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+        <div className="flex items-center justify-between font-mono text-xs text-muted-foreground tabular-nums">
           <span>1: {formatDecimalOdd(probabilities.fair_odds["1"])}</span>
           <span>X: {formatDecimalOdd(probabilities.fair_odds.X)}</span>
           <span>2: {formatDecimalOdd(probabilities.fair_odds["2"])}</span>

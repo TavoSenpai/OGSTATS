@@ -10,6 +10,7 @@ export interface CompetitionMeta {
 }
 
 export interface RecentMatchItem {
+  event_id?: string | null;
   date: string;
   matchup: string;
   score: string;
@@ -17,6 +18,28 @@ export interface RecentMatchItem {
   result: string;
   hit: boolean | null;
   competition: string;
+}
+
+export interface PastMatchStatSplit {
+  home: number;
+  away: number;
+}
+
+export interface PastMatchStatsResponse {
+  match_id: string;
+  date: string;
+  competition: string;
+  home_team: string;
+  away_team: string;
+  final_score: string | null;
+  half_time_score: string | null;
+  possession: PastMatchStatSplit | null;
+  shots: PastMatchStatSplit | null;
+  sot: PastMatchStatSplit | null;
+  corners: PastMatchStatSplit | null;
+  yellow_cards: PastMatchStatSplit | null;
+  red_cards: PastMatchStatSplit | null;
+  available: boolean;
 }
 
 export interface EmpiricalConfluence {
@@ -150,6 +173,7 @@ export interface OverviewLeagueSummary {
   code: string;
   name: string;
   full_name: string;
+  logo?: string | null;
   region: string;
   sport: "football" | "nba";
   tier_type: string;
@@ -160,15 +184,81 @@ export interface OverviewLeagueSummary {
   next_date: string | null;
 }
 
+export interface TeamComparisonSide {
+  team: string;
+  condition_label?: string;
+  hits: number;
+  total: number;
+  matches: RecentMatchItem[];
+}
+
+export interface TeamComparison {
+  metric_label: string;
+  summary_text: string;
+  home: TeamComparisonSide;
+  away: TeamComparisonSide;
+}
+
+export interface ValueAlternative {
+  selection: string;
+  market_label: string;
+  probability: number;
+  probability_pct: string;
+  fair_odd: number;
+  american_odd: number | null;
+  rationale: string;
+}
+
+export interface ExpectedMarketsSummary {
+  goals_total?: number | null;
+  corners_total?: number | null;
+  cards_total?: number | null;
+}
+
+export interface SegmentHealthSummary {
+  n: number;
+  hit_rate: number;
+  ece: number;
+  status: "PROMOTE_READY" | "ACTIVE" | "KILLED_SHADOW" | (string & {});
+}
+
+export interface LineLadderOption {
+  id: string;
+  label: string;
+  probability: number;
+  probability_pct: string;
+  fair_odd: number | null;
+  market_odd?: number | null;
+  ev_pct?: number | null;
+  l5_hits?: number | null;
+  l5_total?: number | null;
+  l10_hits?: number | null;
+  l10_total?: number | null;
+  is_selected?: boolean;
+}
+
+export interface SituationalSplit {
+  key: "l5" | "l10" | "venue" | "h2h" | (string & {});
+  label: string;
+  hits: number;
+  total: number;
+  rate_pct: number | null;
+}
+
 export interface CuratedPick {
   sport: "football" | "nba";
   league_code: string;
   league_name: string;
+  league_logo?: string | null;
   match_id: number;
   home_team: string;
   away_team: string;
+  home_logo?: string | null;
+  away_logo?: string | null;
   date: string;
   local_date: string;
+  local_time?: string | null;
+  time_valid?: boolean;
   status_state: "pre" | "in" | "post" | (string & {});
   category: string;
   market_label: string;
@@ -176,17 +266,28 @@ export interface CuratedPick {
   probability: number;
   probability_pct: string;
   fair_odd: number | null;
+  market_odd?: number | null;
+  ev_pct?: number | null;
+  bookmaker_source?: string | null;
+  segment_health?: SegmentHealthSummary | null;
+  line_ladder?: LineLadderOption[] | null;
+  situational_splits?: SituationalSplit[] | null;
   confidence_label: string;
   curator_score: number;
   rationale: string;
   trend_dots: number[];
   trend_label: string;
   recent_matches: RecentMatchItem[];
+  home_recent_matches?: RecentMatchItem[];
+  away_recent_matches?: RecentMatchItem[];
   edge_pct: number | null;
   pick_role: "anchor" | "sweet_spot" | "value_upside" | (string & {}) | null;
   value_score: number | null;
   empirical_confluence?: EmpiricalConfluence | null;
   evidence_tags: string[];
+  expected_markets?: ExpectedMarketsSummary;
+  value_alternative?: ValueAlternative | null;
+  team_comparison?: TeamComparison | null;
   context_tag: string;
 }
 
@@ -275,6 +376,8 @@ export interface MatchRecommendedPick {
   trend_label: string;
   edge_pct: number | null;
   recent_matches?: RecentMatchItem[];
+  home_recent_matches?: RecentMatchItem[];
+  away_recent_matches?: RecentMatchItem[];
   evidence_tags: string[];
   empirical_confluence: EmpiricalConfluence;
   pick_role: "anchor" | "sweet_spot" | "value_upside" | (string & {});
@@ -288,6 +391,8 @@ export interface MatchRecommendedPick {
     mc_dispersion_ok: boolean;
     ledger_priority: number;
   };
+  value_alternative?: ValueAlternative | null;
+  team_comparison?: TeamComparison | null;
 }
 
 export interface MatchSettledPick {
@@ -298,6 +403,12 @@ export interface MatchSettledPick {
   probability: number;
   probability_pct: string;
   fair_odd: number | null;
+  market_odd?: number | null;
+  ev_pct?: number | null;
+  bookmaker_source?: string | null;
+  segment_health?: SegmentHealthSummary | null;
+  line_ladder?: LineLadderOption[] | null;
+  situational_splits?: SituationalSplit[] | null;
   confidence_label: string;
   status: "won" | "lost" | "pending" | "void" | (string & {});
   result_note: string;
@@ -308,6 +419,9 @@ export interface MatchReport {
   id: number;
   league_code: string;
   league_name: string;
+  league_logo?: string | null;
+  home_logo?: string | null;
+  away_logo?: string | null;
   stage: string;
   status_state: "pre" | "in" | "post" | (string & {});
   final_score: {
@@ -335,6 +449,7 @@ export interface MatchReport {
   referee_is_official: boolean;
   date: string;
   local_date: string;
+  local_time?: string | null;
   time_valid: boolean;
   is_high_stakes: boolean;
   home_team: string;
@@ -641,12 +756,17 @@ export interface NbaPick {
   trend_dots: number[] | null;
   trend_label: string | null;
   recent_matches: RecentMatchItem[];
+  home_recent_matches?: RecentMatchItem[];
+  away_recent_matches?: RecentMatchItem[];
+  team_comparison?: TeamComparison | null;
 }
 
 export interface NbaGame {
   id: number;
   date: string;
   local_date: string;
+  local_time?: string | null;
+  time_valid?: boolean;
   state: "pre" | "in" | "post" | (string & {});
   venue: string | null;
   home: {
@@ -659,6 +779,9 @@ export interface NbaGame {
     short: string | null;
     record: string;
   };
+  home_logo?: string | null;
+  away_logo?: string | null;
+  league_logo?: string | null;
   ratings: {
     home_off: number;
     home_def: number;
@@ -816,6 +939,9 @@ export interface ReportAggregateRow {
   pending: number;
   hit_rate: number | null;
   avg_probability: number;
+  brier_score?: number | null;
+  log_loss?: number | null;
+  avg_clv_pct?: number | null;
 }
 
 export interface PicksReportResponse {
@@ -828,11 +954,28 @@ export interface PicksReportResponse {
     graded: number;
     hit_rate: number | null;
     avg_predicted_probability: number | null;
+    brier_score?: number | null;
+    log_loss?: number | null;
+    avg_clv_pct?: number | null;
+    positive_clv_rate?: number | null;
+    clv_sample_size?: number;
     net_units: number;
     roi_pct: number | null;
     streak: string;
     matches: number;
+    shadow_count?: number;
   };
+  segment_health?: Array<{
+    sport: string;
+    category: string;
+    n: number;
+    hit_rate: number;
+    avg_pred: number;
+    ece: number;
+    wilson_lb_80: number;
+    status: "PROMOTE_READY" | "ACTIVE" | "KILLED_SHADOW" | (string & {});
+    reason: string;
+  }>;
   won_picks: Array<{
     sport: string;
     league: string;
@@ -903,4 +1046,41 @@ export interface SettlePicksResponse {
   still_pending: number;
   failed: number;
   provider_blocked: boolean;
+}
+
+export interface UserBetItem {
+  id: number;
+  sport: string;
+  league: string;
+  match_id: number;
+  home_team: string;
+  away_team: string;
+  match_date: string;
+  category: string;
+  market: string;
+  selection: string;
+  user_odd: number;
+  stake_units: number;
+  closing_odd?: number | null;
+  clv_pct?: number | null;
+  status: "pending" | "won" | "lost" | "void" | (string & {});
+  profit_units?: number | null;
+  created_at: string;
+  settled_at?: string | null;
+}
+
+export interface UserTrackerResponse {
+  summary: {
+    total: number;
+    won: number;
+    lost: number;
+    pending: number;
+    hit_rate: number | null;
+    staked_units: number;
+    net_units: number;
+    roi_pct: number | null;
+    avg_clv_pct: number | null;
+    clv_sample_size: number;
+  };
+  bets: UserBetItem[];
 }

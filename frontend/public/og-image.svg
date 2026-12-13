@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="OGSTATS — El Laboratorio Táctico Deportivo">
+  <defs>
+    <radialGradient id="glowCoral" cx="82%" cy="20%" r="45%">
+      <stop offset="0%" stop-color="#FF6363" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FF6363" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowSky" cx="72%" cy="85%" r="42%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="probClip">
+      <rect x="690" y="274" width="380" height="14" rx="7"/>
+    </clipPath>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="630" fill="#07080A"/>
+  <rect width="1200" height="630" fill="url(#glowCoral)"/>
+  <rect width="1200" height="630" fill="url(#glowSky)"/>
+
+  <!-- Left Editorial Zone (Safe Zone x=88..600) -->
+  <g transform="translate(88, 92)">
+    <rect width="44" height="44" rx="10" fill="#111216" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+    <line x1="9" y1="33" x2="35" y2="33" stroke="#8E929B" stroke-opacity="0.35" stroke-width="1.2" stroke-linecap="round"/>
+    <rect x="10.5" y="23" width="5.5" height="8.5" rx="1.5" fill="#64748B"/>
+    <rect x="19.25" y="17.5" width="5.5" height="14" rx="1.5" fill="#38BDF8"/>
+    <rect x="28" y="11" width="5.5" height="20.5" rx="1.5" fill="#FF6363"/>
+    <path d="M 13.2 19.5 L 22 14 L 30.8 8.5" fill="none" stroke="#F5F5F7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="30.8" cy="8.5" r="2.1" fill="#FF6363" stroke="#F5F5F7" stroke-width="1"/>
+
+    <text x="58" y="29" fill="#F5F5F7" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" letter-spacing="-0.4">OGSTATS</text>
+
+    <rect x="164" y="10" width="134" height="26" rx="13" fill="#FF6363" fill-opacity="0.13" stroke="#FF6363" stroke-opacity="0.48"/>
+    <text x="231" y="27.5" text-anchor="middle" fill="#FF6363" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5" font-weight="700">v2.0 QUANT LAB</text>
+  </g>
+
+  <text x="88" y="206" fill="#F5F5F7" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="48" font-weight="800" letter-spacing="-1.2">El Laboratorio</text>
+  <text x="88" y="262" fill="#FF6363" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="48" font-weight="800" letter-spacing="-1.2">Táctico Deportivo</text>
+
+  <text x="88" y="314" fill="#8E929B" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="18.5" font-weight="400">Modelos Poisson Dixon-Coles, Binomial Negativa,</text>
+  <text x="88" y="342" fill="#8E929B" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="18.5" font-weight="400">impacto de bajas WAR y simulación Monte Carlo</text>
+  <text x="88" y="370" fill="#8E929B" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="18.5" font-weight="400">para Fútbol Europeo y NBA.</text>
+
+  <!-- Feature Pills -->
+  <g font-family="'JetBrains Mono', Consolas, monospace" font-size="13" font-weight="600" fill="#F5F5F7">
+    <rect x="88" y="410" width="166" height="36" rx="8" fill="#111216" stroke="#FFFFFF" stroke-opacity="0.10"/>
+    <text x="171" y="433" text-anchor="middle">10 Ligas UEFA + NBA</text>
+
+    <rect x="264" y="410" width="184" height="36" rx="8" fill="#111216" stroke="#FFFFFF" stroke-opacity="0.10"/>
+    <text x="356" y="433" text-anchor="middle">10,000 Monte Carlo</text>
+
+    <rect x="458" y="410" width="148" height="36" rx="8" fill="#111216" stroke="#FFFFFF" stroke-opacity="0.10"/>
+    <text x="532" y="433" text-anchor="middle">CLV &amp; Brier Audit</text>
+  </g>
+
+  <text x="88" y="524" fill="#8E929B" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">Herramienta estadística e informativa · +18 · Sin margen comercial</text>
+
+  <!-- Right Analytical Preview Card (x=644..1116, y=104..526) -->
+  <rect x="644" y="104" width="472" height="422" rx="18" fill="#111216" stroke="#FFFFFF" stroke-opacity="0.11" stroke-width="1.2"/>
+
+  <text x="672" y="146" fill="#8E929B" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="13" font-weight="500">Distribución 1X2 · Cuota Justa sin Margen</text>
+  <rect x="1002" y="127" width="86" height="26" rx="13" fill="#34D399" fill-opacity="0.13" stroke="#34D399" stroke-opacity="0.38"/>
+  <text x="1045" y="144.5" text-anchor="middle" fill="#34D399" font-family="'JetBrains Mono', Consolas, monospace" font-size="12" font-weight="700">+4.8% EV</text>
+
+  <text x="672" y="192" fill="#F5F5F7" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="21" font-weight="700" letter-spacing="-0.3">Local FC vs Visita Club</text>
+  <text x="1088" y="191" text-anchor="end" fill="#8E929B" font-family="'JetBrains Mono', Consolas, monospace" font-size="13" font-weight="600">xG 1.84 - 1.06</text>
+
+  <!-- 1X2 Callout -->
+  <rect x="672" y="220" width="416" height="126" rx="12" fill="#16181D" stroke="#FFFFFF" stroke-opacity="0.07"/>
+  <text x="690" y="252" fill="#FF6363" font-family="'JetBrains Mono', Consolas, monospace" font-size="13.5" font-weight="700">Local 54.2%</text>
+  <text x="880" y="252" text-anchor="middle" fill="#F5F5F7" font-family="'JetBrains Mono', Consolas, monospace" font-size="13.5" font-weight="700">Empate 24.8%</text>
+  <text x="1070" y="252" text-anchor="end" fill="#38BDF8" font-family="'JetBrains Mono', Consolas, monospace" font-size="13.5" font-weight="700">21.0% Visita</text>
+
+  <rect x="690" y="274" width="380" height="14" rx="7" fill="#07080A"/>
+  <g clip-path="url(#probClip)">
+    <rect x="690" y="274" width="206" height="14" fill="#FF6363"/>
+    <rect x="896" y="274" width="94" height="14" fill="#64748B"/>
+    <rect x="990" y="274" width="80" height="14" fill="#38BDF8"/>
+  </g>
+
+  <text x="690" y="320" fill="#8E929B" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">1: 1.85 (-118)</text>
+  <text x="880" y="320" text-anchor="middle" fill="#8E929B" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">X: 4.03 (+303)</text>
+  <text x="1070" y="320" text-anchor="end" fill="#8E929B" font-family="'JetBrains Mono', Consolas, monospace" font-size="12">2: 4.76 (+376)</text>
+
+  <!-- 3 Tactical KPI Tiles -->
+  <g>
+    <rect x="672" y="366" width="130" height="130" rx="12" fill="#16181D" stroke="#FFFFFF" stroke-opacity="0.07"/>
+    <text x="688" y="396" fill="#8E929B" font-family="Inter, system-ui, sans-serif" font-size="13">Over 2.5 Goles</text>
+    <text x="688" y="438" fill="#FF6363" font-family="'JetBrains Mono', Consolas, monospace" font-size="22" font-weight="700">61.4%</text>
+    <text x="688" y="472" fill="#8E929B" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5">Dixon-Coles</text>
+
+    <rect x="815" y="366" width="130" height="130" rx="12" fill="#16181D" stroke="#FFFFFF" stroke-opacity="0.07"/>
+    <text x="831" y="396" fill="#8E929B" font-family="Inter, system-ui, sans-serif" font-size="13">Córners Esp.</text>
+    <text x="831" y="438" fill="#38BDF8" font-family="'JetBrains Mono', Consolas, monospace" font-size="22" font-weight="700">10.4</text>
+    <text x="831" y="472" fill="#8E929B" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5">Bin. Negativa</text>
+
+    <rect x="958" y="366" width="130" height="130" rx="12" fill="#16181D" stroke="#FFFFFF" stroke-opacity="0.07"/>
+    <text x="974" y="396" fill="#8E929B" font-family="Inter, system-ui, sans-serif" font-size="13">Brier Score</text>
+    <text x="974" y="438" fill="#34D399" font-family="'JetBrains Mono', Consolas, monospace" font-size="22" font-weight="700">0.194</text>
+    <text x="974" y="472" fill="#8E929B" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5">Calibrado</text>
+  </g>
+</svg>

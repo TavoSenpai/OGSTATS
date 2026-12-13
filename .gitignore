@@ -2,6 +2,10 @@
 __pycache__/
 *.py[cod]
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 *.db
 *.sqlite3
 frontend/node_modules/

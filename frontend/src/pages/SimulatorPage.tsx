@@ -137,8 +137,8 @@ export function SimulatorPage() {
             Simulador Monte Carlo
           </h1>
           <p className="text-xs text-muted-foreground">
-            Simula hasta 100,000 escenarios ajustando xG, córners y tarjetas
-            esperadas
+            Simula hasta 100,000 escenarios ajustando goles proyectados, córners
+            y tarjetas esperadas
           </p>
         </div>
 
@@ -161,15 +161,15 @@ export function SimulatorPage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <form
           onSubmit={handleSubmit}
-          className="space-y-4 rounded-xl border border-border bg-card p-4"
+          className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
         >
           <div className="flex items-center gap-2 text-sm font-bold text-foreground">
-            <Sliders className="size-4 text-teal-600" />
+            <Sliders className="size-4 text-primary" />
             <span>Parámetros de entrada</span>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="space-y-1.5 text-xs">
               <span className="font-medium text-muted-foreground">
                 Equipo Local
               </span>
@@ -180,10 +180,10 @@ export function SimulatorPage() {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, home_team: e.target.value }))
                 }
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring"
+                className="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base text-foreground outline-none focus:ring-2 focus:ring-ring md:min-h-9 md:text-xs"
               />
             </label>
-            <label className="space-y-1 text-xs">
+            <label className="space-y-1.5 text-xs">
               <span className="font-medium text-muted-foreground">
                 Equipo Visita
               </span>
@@ -194,15 +194,15 @@ export function SimulatorPage() {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, away_team: e.target.value }))
                 }
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring"
+                className="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base text-foreground outline-none focus:ring-2 focus:ring-ring md:min-h-9 md:text-xs"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1 text-xs">
+            <label className="space-y-1.5 text-xs">
               <span className="font-medium text-muted-foreground">
-                xG Local (λ: 0.06–8.0)
+                Goles proy. Local (λ: 0.06–8.0)
               </span>
               <input
                 type="number"
@@ -214,12 +214,12 @@ export function SimulatorPage() {
                 onChange={(e) =>
                   updateNumber("lambda_home", e.target.value, 0.06, 8.0)
                 }
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring"
+                className="min-h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-base tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring md:min-h-9 md:text-xs"
               />
             </label>
-            <label className="space-y-1 text-xs">
+            <label className="space-y-1.5 text-xs">
               <span className="font-medium text-muted-foreground">
-                xG Visita (μ: 0.06–8.0)
+                Goles proy. Visita (μ: 0.06–8.0)
               </span>
               <input
                 type="number"
@@ -231,13 +231,13 @@ export function SimulatorPage() {
                 onChange={(e) =>
                   updateNumber("mu_away", e.target.value, 0.06, 8.0)
                 }
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring"
+                className="min-h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-base tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring md:min-h-9 md:text-xs"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1 text-xs">
+            <label className="space-y-1.5 text-xs">
               <span className="font-medium text-muted-foreground">
                 Córners Local (0.6–16)
               </span>
@@ -250,10 +250,10 @@ export function SimulatorPage() {
                 onChange={(e) =>
                   updateNumber("corners_home", e.target.value, 0.6, 16.0)
                 }
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring"
+                className="min-h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-base tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring md:min-h-9 md:text-xs"
               />
             </label>
-            <label className="space-y-1 text-xs">
+            <label className="space-y-1.5 text-xs">
               <span className="font-medium text-muted-foreground">
                 Córners Visita (0.6–16)
               </span>
@@ -266,13 +266,13 @@ export function SimulatorPage() {
                 onChange={(e) =>
                   updateNumber("corners_away", e.target.value, 0.6, 16.0)
                 }
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring"
+                className="min-h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-base tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring md:min-h-9 md:text-xs"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1 text-xs">
+            <label className="space-y-1.5 text-xs">
               <span className="font-medium text-muted-foreground">
                 Tarjetas Local (0.2–8.0)
               </span>
@@ -285,10 +285,10 @@ export function SimulatorPage() {
                 onChange={(e) =>
                   updateNumber("cards_home", e.target.value, 0.2, 8.0)
                 }
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring"
+                className="min-h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-base tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring md:min-h-9 md:text-xs"
               />
             </label>
-            <label className="space-y-1 text-xs">
+            <label className="space-y-1.5 text-xs">
               <span className="font-medium text-muted-foreground">
                 Tarjetas Visita (0.2–8.0)
               </span>
@@ -301,12 +301,12 @@ export function SimulatorPage() {
                 onChange={(e) =>
                   updateNumber("cards_away", e.target.value, 0.2, 8.0)
                 }
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring"
+                className="min-h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-base tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring md:min-h-9 md:text-xs"
               />
             </label>
           </div>
 
-          <label className="block space-y-1 text-xs">
+          <label className="block space-y-1.5 text-xs">
             <span className="font-medium text-muted-foreground">
               Iteraciones Monte Carlo (100–100,000)
             </span>
@@ -319,7 +319,7 @@ export function SimulatorPage() {
               onChange={(e) =>
                 updateNumber("simulations", e.target.value, 100, 100000)
               }
-              className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring"
+              className="min-h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-base tabular-nums text-foreground outline-none focus:ring-2 focus:ring-ring md:min-h-9 md:text-xs"
             />
           </label>
 
@@ -327,7 +327,7 @@ export function SimulatorPage() {
             <Button
               type="submit"
               disabled={simulationMutation.isPending}
-              className="flex-1 bg-teal-700 text-white hover:bg-teal-800"
+              className="flex-1"
             >
               <Play className="size-3.5" />
               {simulationMutation.isPending
@@ -348,7 +348,7 @@ export function SimulatorPage() {
           </div>
         </form>
 
-        <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
+        <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5">
           {simulationMutation.isError ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
               <AlertCircle className="size-7 text-destructive" />
@@ -390,7 +390,7 @@ export function SimulatorPage() {
                 </div>
                 <div className="rounded-lg bg-muted/40 p-3">
                   <p className="text-[11px] text-muted-foreground">
-                    Puntos esperados (xPTS)
+                    Puntos proyectados
                   </p>
                   <p className="mt-1 text-base font-bold text-foreground">
                     {result.expected_points_xPTS.home.toFixed(2)} vs{" "}
@@ -403,60 +403,62 @@ export function SimulatorPage() {
                 <h3 className="text-xs font-semibold text-foreground">
                   Mercados secundarios simulados
                 </h3>
-                <div className="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-3">
-                  <div className="rounded-lg border border-border/70 p-2.5">
-                    <p className="text-[10px] text-muted-foreground">
+                <div className="grid grid-cols-2 gap-2.5 font-mono text-xs tabular-nums sm:grid-cols-3">
+                  <div className="rounded-lg border border-border/70 bg-surface-callout p-2.5">
+                    <p className="font-sans text-xs text-muted-foreground">
                       Over 2.5 goles
                     </p>
-                    <p className="font-bold text-teal-700 dark:text-teal-400">
+                    <p className="mt-0.5 text-sm font-bold text-primary">
                       {result.simulated_secondary_markets.over_2_5_goals_pct}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-border/70 p-2.5">
-                    <p className="text-[10px] text-muted-foreground">BTTS Sí</p>
-                    <p className="font-bold text-teal-700 dark:text-teal-400">
+                  <div className="rounded-lg border border-border/70 bg-surface-callout p-2.5">
+                    <p className="font-sans text-xs text-muted-foreground">
+                      Ambos Marcan: Sí
+                    </p>
+                    <p className="mt-0.5 text-sm font-bold text-primary">
                       {result.simulated_secondary_markets.btts_yes_pct}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-border/70 p-2.5">
-                    <p className="text-[10px] text-muted-foreground">
+                  <div className="rounded-lg border border-border/70 bg-surface-callout p-2.5">
+                    <p className="font-sans text-xs text-muted-foreground">
                       Córners O9.5 (Prom.{" "}
                       {result.simulated_secondary_markets.avg_total_corners.toFixed(
                         1
                       )}
                       )
                     </p>
-                    <p className="font-bold text-foreground">
+                    <p className="mt-0.5 text-sm font-bold text-foreground">
                       {result.simulated_secondary_markets.corners_over_9_5_pct}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-border/70 p-2.5">
-                    <p className="text-[10px] text-muted-foreground">
+                  <div className="rounded-lg border border-border/70 bg-surface-callout p-2.5">
+                    <p className="font-sans text-xs text-muted-foreground">
                       Tarjetas O4.5 (Prom.{" "}
                       {result.simulated_secondary_markets.avg_total_cards.toFixed(
                         1
                       )}
                       )
                     </p>
-                    <p className="font-bold text-foreground">
+                    <p className="mt-0.5 text-sm font-bold text-foreground">
                       {result.simulated_secondary_markets.cards_over_4_5_pct}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-border/70 p-2.5">
-                    <p className="text-[10px] text-muted-foreground">
+                  <div className="rounded-lg border border-border/70 bg-surface-callout p-2.5">
+                    <p className="font-sans text-xs text-muted-foreground">
                       Local -1.5 AH
                     </p>
-                    <p className="font-bold text-foreground">
+                    <p className="mt-0.5 text-sm font-bold text-foreground">
                       {formatProbability(
                         result.handicap_spread_coverage.home_minus_1_5
                       )}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-border/70 p-2.5">
-                    <p className="text-[10px] text-muted-foreground">
+                  <div className="rounded-lg border border-border/70 bg-surface-callout p-2.5">
+                    <p className="font-sans text-xs text-muted-foreground">
                       Local +0.5 AH (1X)
                     </p>
-                    <p className="font-bold text-foreground">
+                    <p className="mt-0.5 text-sm font-bold text-foreground">
                       {formatProbability(
                         result.handicap_spread_coverage.home_plus_0_5
                       )}

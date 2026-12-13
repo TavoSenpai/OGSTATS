@@ -1,133 +1,431 @@
 ﻿@import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
 
 @custom-variant dark (&:is(.dark *));
 
+/* ==========================================================================
+   OGSTATS Design System — "El Laboratorio Táctico"
+   Three-Layer Token Architecture: Primitive -> Semantic -> Component
+   ========================================================================== */
+
 @theme inline {
-    --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
-    --color-sidebar-ring: var(--sidebar-ring);
-    --color-sidebar-border: var(--sidebar-border);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-    --color-sidebar-primary: var(--sidebar-primary);
-    --color-sidebar-foreground: var(--sidebar-foreground);
-    --color-sidebar: var(--sidebar);
-    --color-chart-5: var(--chart-5);
-    --color-chart-4: var(--chart-4);
-    --color-chart-3: var(--chart-3);
-    --color-chart-2: var(--chart-2);
-    --color-chart-1: var(--chart-1);
-    --color-ring: var(--ring);
-    --color-input: var(--input);
-    --color-border: var(--border);
-    --color-destructive: var(--destructive);
-    --color-accent-foreground: var(--accent-foreground);
-    --color-accent: var(--accent);
-    --color-muted-foreground: var(--muted-foreground);
-    --color-muted: var(--muted);
-    --color-secondary-foreground: var(--secondary-foreground);
-    --color-secondary: var(--secondary);
-    --color-primary-foreground: var(--primary-foreground);
-    --color-primary: var(--primary);
-    --color-popover-foreground: var(--popover-foreground);
-    --color-popover: var(--popover);
-    --color-card-foreground: var(--card-foreground);
-    --color-card: var(--card);
-    --color-foreground: var(--foreground);
-    --color-background: var(--background);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
+  /* Typography */
+  --font-heading: var(--font-sans);
+  --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, monospace;
+
+  /* Core shadcn/ui Semantic Mappings */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* Graduated Tactical Surfaces */
+  --color-surface-base: var(--surface-base);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-callout: var(--surface-callout);
+  --color-surface-overlay: var(--surface-overlay);
+
+  /* Quantitative Signal Tokens (WCAG AA >= 4.5:1 in both themes) */
+  --color-signal-positive: var(--signal-positive);
+  --color-signal-positive-soft: var(--signal-positive-soft);
+  --color-signal-positive-border: var(--signal-positive-border);
+
+  --color-signal-info: var(--signal-info);
+  --color-signal-info-soft: var(--signal-info-soft);
+  --color-signal-info-border: var(--signal-info-border);
+
+  --color-signal-warning: var(--signal-warning);
+  --color-signal-warning-soft: var(--signal-warning-soft);
+  --color-signal-warning-border: var(--signal-warning-border);
+
+  --color-signal-live: var(--signal-live);
+  --color-signal-live-soft: var(--signal-live-soft);
+  --color-signal-live-border: var(--signal-live-border);
+
+  --color-signal-neutral: var(--signal-neutral);
+  --color-signal-neutral-soft: var(--signal-neutral-soft);
+  --color-signal-neutral-border: var(--signal-neutral-border);
+
+  /* Charts & Calibration Series */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-grid: var(--chart-grid);
+  --color-chart-axis: var(--chart-axis);
+
+  /* Sidebar Compatibility */
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Component-Layer Colors */
+  --color-tooltip-bg: var(--tooltip-bg);
+  --color-tooltip-fg: var(--tooltip-fg);
+  --color-tooltip-muted: var(--tooltip-muted);
+  --color-tooltip-border: var(--tooltip-border);
+  --color-prob-home: var(--prob-home);
+  --color-prob-draw: var(--prob-draw);
+  --color-prob-away: var(--prob-away);
+
+  /* Radii Scale */
+  --radius-sm: calc(var(--radius) * 0.75);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) * 1.25);
+  --radius-xl: calc(var(--radius) * 1.5);
+  --radius-2xl: calc(var(--radius) * 2);
+  --radius-3xl: calc(var(--radius) * 2.5);
+  --radius-4xl: calc(var(--radius) * 3);
 }
 
+/* --------------------------------------------------------------------------
+   LAYER 1: PRIMITIVE TOKENS (Theme-invariant raw values)
+   -------------------------------------------------------------------------- */
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+  /* Dark Neutral Ramp */
+  --p-obsidian-950: #07080A;
+  --p-slate-900: #111216;
+  --p-graphite-850: #16181D;
+  --p-graphite-800: #1E2128;
+  --p-chalk-50: #F5F5F7;
+  --p-pewter-400: #8E929B;
+
+  /* Light Neutral Ramp */
+  --p-alabaster-50: #F7F7F8;
+  --p-paper-0: #FFFFFF;
+  --p-stone-100: #EFEFF1;
+  --p-stone-200: #E4E4E7;
+  --p-stone-300: #D4D4D8;
+  --p-carbon-950: #111113;
+  --p-ash-600: #63636E;
+
+  /* Brand Coral / Tactical Crimson */
+  --p-coral-400: #FF6363;
+  --p-crimson-700: #C92A33;
+
+  /* Quantitative Signals — Calibrated Light & Dark Pairs */
+  --p-emerald-400: #34D399;
+  --p-emerald-700: #047857;
+  --p-sky-400: #38BDF8;
+  --p-sky-700: #0369A1;
+  --p-amber-400: #FBBF24;
+  --p-amber-700: #B45309;
+  --p-rose-400: #FB7185;
+  --p-rose-700: #BE123C;
+  --p-slate-400: #94A3B8;
+  --p-slate-600: #475569;
+
+  /* Spatial, Ergonomic & Motion Primitives */
+  --radius: 0.5rem;
+  --space-section: 1.5rem;
+  --space-card: 1rem;
+  --space-callout: 0.75rem;
+  --touch-target-min: 2.75rem;
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+  --ease-operate: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* --------------------------------------------------------------------------
+   LAYER 2 & 3: SEMANTIC & COMPONENT TOKENS — LIGHT THEME (:root)
+   -------------------------------------------------------------------------- */
+:root {
+  color-scheme: light;
+
+  /* Core Surfaces & Ink */
+  --background: var(--p-alabaster-50);
+  --foreground: var(--p-carbon-950);
+  --card: var(--p-paper-0);
+  --card-foreground: var(--p-carbon-950);
+  --popover: var(--p-paper-0);
+  --popover-foreground: var(--p-carbon-950);
+
+  /* Brand Accent (WCAG AA 5.51:1 on #FFFFFF, 4.80:1 on #EFEFF1) */
+  --primary: var(--p-crimson-700);
+  --primary-foreground: var(--p-paper-0);
+
+  /* Supporting Surfaces */
+  --secondary: var(--p-stone-100);
+  --secondary-foreground: var(--p-carbon-950);
+  --muted: var(--p-stone-100);
+  --muted-foreground: var(--p-ash-600);
+  --accent: var(--p-stone-100);
+  --accent-foreground: var(--p-carbon-950);
+
+  /* Destructive / Live Alert (WCAG AA 5.97:1 with white ink) */
+  --destructive: var(--p-rose-700);
+  --destructive-foreground: var(--p-paper-0);
+
+  /* Borders & Focus */
+  --border: var(--p-stone-200);
+  --input: var(--p-stone-300);
+  --ring: var(--p-crimson-700);
+
+  /* Graduated Tactical Surfaces */
+  --surface-base: var(--background);
+  --surface-raised: var(--card);
+  --surface-callout: var(--p-stone-100);
+  --surface-overlay: var(--popover);
+
+  /* Quantitative Signal Tokens — Light */
+  --signal-positive: var(--p-emerald-700);
+  --signal-positive-soft: color-mix(in oklab, var(--p-emerald-700) 11%, var(--p-paper-0));
+  --signal-positive-border: color-mix(in oklab, var(--p-emerald-700) 28%, transparent);
+
+  --signal-info: var(--p-sky-700);
+  --signal-info-soft: color-mix(in oklab, var(--p-sky-700) 11%, var(--p-paper-0));
+  --signal-info-border: color-mix(in oklab, var(--p-sky-700) 28%, transparent);
+
+  --signal-warning: var(--p-amber-700);
+  --signal-warning-soft: color-mix(in oklab, var(--p-amber-700) 12%, var(--p-paper-0));
+  --signal-warning-border: color-mix(in oklab, var(--p-amber-700) 30%, transparent);
+
+  --signal-live: var(--p-rose-700);
+  --signal-live-soft: color-mix(in oklab, var(--p-rose-700) 11%, var(--p-paper-0));
+  --signal-live-border: color-mix(in oklab, var(--p-rose-700) 30%, transparent);
+
+  --signal-neutral: var(--p-slate-600);
+  --signal-neutral-soft: color-mix(in oklab, var(--p-slate-600) 11%, var(--p-paper-0));
+  --signal-neutral-border: color-mix(in oklab, var(--p-slate-600) 26%, transparent);
+
+  /* Charts & Recharts Surface Tokens — Light */
+  --chart-1: var(--primary);
+  --chart-2: var(--signal-positive);
+  --chart-3: var(--signal-info);
+  --chart-4: var(--signal-warning);
+  --chart-5: var(--signal-neutral);
+  --chart-grid: rgba(17, 17, 19, 0.08);
+  --chart-axis: var(--p-ash-600);
+
+  /* Sidebar Tokens — Light */
+  --sidebar: var(--p-paper-0);
+  --sidebar-foreground: var(--p-carbon-950);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--p-paper-0);
+  --sidebar-accent: var(--p-stone-100);
+  --sidebar-accent-foreground: var(--p-carbon-950);
+  --sidebar-border: var(--p-stone-200);
+  --sidebar-ring: var(--primary);
+
+  /* Component Layer — Light */
+  --shadow-card: 0 1px 2px rgba(17, 17, 19, 0.06);
+  --shadow-overlay: 0 12px 32px rgba(17, 17, 19, 0.14);
+  --tooltip-bg: rgba(255, 255, 255, 0.96);
+  --tooltip-fg: var(--p-carbon-950);
+  --tooltip-muted: var(--p-ash-600);
+  --tooltip-border: var(--p-stone-200);
+  --chip-active-bg: color-mix(in oklab, var(--primary) 11%, var(--p-paper-0));
+  --chip-active-border: color-mix(in oklab, var(--primary) 45%, transparent);
+  --chip-active-fg: var(--primary);
+  --prob-home: var(--primary);
+  --prob-draw: var(--p-slate-400);
+  --prob-away: var(--signal-info);
+  --scrollbar-thumb: rgba(99, 99, 110, 0.36);
+}
+
+/* --------------------------------------------------------------------------
+   LAYER 2 & 3: SEMANTIC & COMPONENT TOKENS — DARK THEME (.dark, Default)
+   -------------------------------------------------------------------------- */
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+  color-scheme: dark;
+
+  /* Core Surfaces & Ink */
+  --background: var(--p-obsidian-950);
+  --foreground: var(--p-chalk-50);
+  --card: var(--p-slate-900);
+  --card-foreground: var(--p-chalk-50);
+  --popover: var(--p-graphite-850);
+  --popover-foreground: var(--p-chalk-50);
+
+  /* Brand Accent (WCAG AA 6.43:1 on #111216, 6.89:1 with #07080A ink) */
+  --primary: var(--p-coral-400);
+  --primary-foreground: var(--p-obsidian-950);
+
+  /* Supporting Surfaces */
+  --secondary: var(--p-graphite-850);
+  --secondary-foreground: var(--p-chalk-50);
+  --muted: var(--p-graphite-850);
+  --muted-foreground: var(--p-pewter-400);
+  --accent: var(--p-graphite-850);
+  --accent-foreground: var(--p-chalk-50);
+
+  /* Destructive / Live Alert (WCAG AA 7.54:1 with dark obsidian ink) */
+  --destructive: var(--p-rose-400);
+  --destructive-foreground: var(--p-obsidian-950);
+
+  /* Borders & Focus */
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.14);
+  --ring: var(--p-coral-400);
+
+  /* Graduated Tactical Surfaces */
+  --surface-base: var(--background);
+  --surface-raised: var(--card);
+  --surface-callout: var(--p-graphite-850);
+  --surface-overlay: var(--popover);
+
+  /* Quantitative Signal Tokens — Dark */
+  --signal-positive: var(--p-emerald-400);
+  --signal-positive-soft: color-mix(in oklab, var(--p-emerald-400) 14%, var(--p-slate-900));
+  --signal-positive-border: color-mix(in oklab, var(--p-emerald-400) 32%, transparent);
+
+  --signal-info: var(--p-sky-400);
+  --signal-info-soft: color-mix(in oklab, var(--p-sky-400) 14%, var(--p-slate-900));
+  --signal-info-border: color-mix(in oklab, var(--p-sky-400) 32%, transparent);
+
+  --signal-warning: var(--p-amber-400);
+  --signal-warning-soft: color-mix(in oklab, var(--p-amber-400) 14%, var(--p-slate-900));
+  --signal-warning-border: color-mix(in oklab, var(--p-amber-400) 34%, transparent);
+
+  --signal-live: var(--p-rose-400);
+  --signal-live-soft: color-mix(in oklab, var(--p-rose-400) 14%, var(--p-slate-900));
+  --signal-live-border: color-mix(in oklab, var(--p-rose-400) 36%, transparent);
+
+  --signal-neutral: var(--p-slate-400);
+  --signal-neutral-soft: color-mix(in oklab, var(--p-slate-400) 14%, var(--p-slate-900));
+  --signal-neutral-border: color-mix(in oklab, var(--p-slate-400) 28%, transparent);
+
+  /* Charts & Recharts Surface Tokens — Dark */
+  --chart-1: var(--primary);
+  --chart-2: var(--signal-positive);
+  --chart-3: var(--signal-info);
+  --chart-4: var(--signal-warning);
+  --chart-5: var(--signal-neutral);
+  --chart-grid: rgba(255, 255, 255, 0.07);
+  --chart-axis: var(--p-pewter-400);
+
+  /* Sidebar Tokens — Dark */
+  --sidebar: var(--p-slate-900);
+  --sidebar-foreground: var(--p-chalk-50);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--p-obsidian-950);
+  --sidebar-accent: var(--p-graphite-850);
+  --sidebar-accent-foreground: var(--p-chalk-50);
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-ring: var(--primary);
+
+  /* Component Layer — Dark */
+  --shadow-card: none;
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --tooltip-bg: rgba(22, 24, 29, 0.96);
+  --tooltip-fg: var(--p-chalk-50);
+  --tooltip-muted: var(--p-pewter-400);
+  --tooltip-border: rgba(255, 255, 255, 0.12);
+  --chip-active-bg: color-mix(in oklab, var(--primary) 15%, var(--p-slate-900));
+  --chip-active-border: color-mix(in oklab, var(--primary) 55%, transparent);
+  --chip-active-fg: var(--primary);
+  --prob-home: var(--primary);
+  --prob-draw: #64748B;
+  --prob-away: var(--signal-info);
+  --scrollbar-thumb: rgba(142, 146, 155, 0.35);
 }
 
+/* --------------------------------------------------------------------------
+   BASE SURFACE & ACCESSIBILITY RULES
+   -------------------------------------------------------------------------- */
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    }
-  body {
-    @apply bg-background text-foreground;
-    }
+  }
+
   html {
     @apply font-sans;
-    }
-  html, body, #root {
+    accent-color: var(--primary);
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+
+  html,
+  body,
+  #root {
     overflow-x: hidden;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--primary) 24%, transparent);
+    color: var(--foreground);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not(:disabled),
+  select:not(:disabled),
+  input[type="date"]:not(:disabled),
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+  }
+
+  /* Respect user motion sensitivity without destroying instant focus/state feedback */
+  @media (prefers-reduced-motion: reduce) {
+    .animate-pulse {
+      animation: none !important;
+    }
+  }
+
+  /* Windows High Contrast / Forced Colors Mode support */
+  @media (forced-colors: active) {
+    :focus-visible {
+      outline: 2px solid Highlight !important;
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+   UTILITIES
+   -------------------------------------------------------------------------- */
+@layer utilities {
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .scrollbar-raycast {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  @supports not (scrollbar-color: auto) {
+    .scrollbar-raycast::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .scrollbar-raycast::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .scrollbar-raycast::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+      border-radius: 9999px;
+    }
+    .scrollbar-raycast::-webkit-scrollbar-thumb:hover {
+      background-color: var(--primary);
+    }
   }
 }

@@ -6,6 +6,7 @@ import type {
   MatchPredictionsResponse,
   NbaGamesParams,
   NbaGamesResponse,
+  PastMatchStatsResponse,
   PicksReportParams,
   PicksReportResponse,
   PlayerLeadersParams,
@@ -13,6 +14,7 @@ import type {
   SettlePicksResponse,
   SimulateCustomRequest,
   SimulateCustomResponse,
+  UserTrackerResponse,
   WelcomeOverviewParams,
   WelcomeOverviewResponse,
 } from "../types/api";
@@ -39,6 +41,69 @@ export function getUserTimeZone(): string {
   } catch {
     return "UTC";
   }
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function getTodayIsoInUserTz(tz: string = getUserTimeZone()): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const year = parts.find((p) => p.type === "year")?.value;
+    const month = parts.find((p) => p.type === "month")?.value;
+    const day = parts.find((p) => p.type === "day")?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    // Fallback to UTC ISO date below
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function normalizeIsoDateParam(value?: string): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (!ISO_DATE_RE.test(trimmed)) {
+    throw new ApiError(
+      422,
+      `Formato de fecha inválido (${trimmed}). Se requiere YYYY-MM-DD.`
+    );
+  }
+  const [year, month, day] = trimmed.split("-").map(Number);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    throw new ApiError(422, `Fecha inválida (${trimmed}).`);
+  }
+  return trimmed;
+}
+
+function normalizeDateRangeParams(params?: {
+  from_date?: string;
+  to_date?: string;
+}): { from_date?: string; to_date?: string } {
+  const from_date = normalizeIsoDateParam(params?.from_date);
+  const to_date = normalizeIsoDateParam(params?.to_date);
+  if (from_date && to_date && to_date < from_date) {
+    throw new ApiError(
+      422,
+      "Rango de fechas inválido: to_date no puede ser menor que from_date."
+    );
+  }
+  return { from_date, to_date };
 }
 
 export type QueryParamValue = string | number | boolean | null | undefined;
@@ -157,8 +222,9 @@ export function getMatchPredictions(
   params?: MatchPredictionsParams,
   signal?: AbortSignal
 ): Promise<MatchPredictionsResponse> {
+  const normalizedDates = normalizeDateRangeParams(params);
   return apiFetch<MatchPredictionsResponse>("/api/matches/predictions", {
-    params: params ? { ...params } : undefined,
+    params: params ? { ...params, ...normalizedDates } : undefined,
     signal,
     withTz: true,
   });
@@ -168,8 +234,9 @@ export function getNbaGames(
   params?: NbaGamesParams,
   signal?: AbortSignal
 ): Promise<NbaGamesResponse> {
+  const normalizedDates = normalizeDateRangeParams(params);
   return apiFetch<NbaGamesResponse>("/api/nba/games", {
-    params: params ? { ...params } : undefined,
+    params: params ? { ...params, ...normalizedDates } : undefined,
     signal,
     withTz: true,
   });
@@ -179,8 +246,9 @@ export function getPlayerLeaders(
   params?: PlayerLeadersParams,
   signal?: AbortSignal
 ): Promise<PlayerLeadersResponse> {
+  const normalizedDates = normalizeDateRangeParams(params);
   return apiFetch<PlayerLeadersResponse>("/api/players/leaders", {
-    params: params ? { ...params } : undefined,
+    params: params ? { ...params, ...normalizedDates } : undefined,
     signal,
     withTz: true,
   });
@@ -227,4 +295,59 @@ export function settlePendingPicks(
     headers: { "X-Admin-Token": adminToken },
     signal,
   });
+}
+
+export function getUserTracker(
+  signal?: AbortSignal
+): Promise<UserTrackerResponse> {
+  return apiFetch<UserTrackerResponse>("/api/reports/tracker", { signal });
+}
+
+export function addUserTrackerBet(body: {
+  sport: string;
+  league: string;
+  match_id: number;
+  home_team: string;
+  away_team: string;
+  match_date: string;
+  category: string;
+  market: string;
+  selection: string;
+  user_odd: number;
+  stake_units?: number;
+}): Promise<{ id: number; ok: boolean }> {
+  return apiFetch<{ id: number; ok: boolean }>("/api/reports/tracker", {
+    method: "POST",
+    body,
+  });
+}
+
+export function settleUserTrackerBet(
+  betId: number,
+  body: { status: "won" | "lost" | "void"; closing_odd?: number }
+): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/reports/tracker/${betId}`, {
+    method: "PATCH",
+    body,
+  });
+}
+
+export function deleteUserTrackerBet(betId: number): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/reports/tracker/${betId}`, {
+    method: "DELETE",
+  });
+}
+
+export function getPastMatchStats(
+  matchId: string | number,
+  leagueCode?: string,
+  signal?: AbortSignal
+): Promise<PastMatchStatsResponse> {
+  return apiFetch<PastMatchStatsResponse>(
+    `/api/matches/${encodeURIComponent(String(matchId))}/stats`,
+    {
+      params: leagueCode ? { league_code: leagueCode } : undefined,
+      signal,
+    }
+  );
 }

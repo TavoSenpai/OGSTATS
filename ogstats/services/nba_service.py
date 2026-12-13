@@ -7,10 +7,11 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from fastapi import HTTPException
 import httpx
 
-from ogstats.core.espn import espn_get, ESPN_BROWSER_HEADERS
-from ogstats.core.timezone import canonical_tz_name, user_today, utc_iso_to_user_date
+from ogstats.core.espn import espn_get, ESPN_BROWSER_HEADERS, extract_espn_logo, get_league_logo_url
+from ogstats.core.timezone import canonical_tz_name, user_today, utc_iso_to_user_date, utc_iso_to_user_time
 from ogstats.engines.nba_engine import NBAEngine
 from ogstats.infrastructure.repositories.fixtures_cache import FixturesCache
 
@@ -190,7 +191,24 @@ class NBAService:
                     opp_t = opp.get("team") or {}
                     opp_short = opp_t.get("abbreviation") or opp_t.get("shortDisplayName") or "Rival"
                     is_home = me.get("homeAway") == "home"
-                    recent.append({
+                    me_ls = me.get("linescores") or []
+                    opp_ls = opp.get("linescores") or []
+                    team_1h: Optional[int] = None
+                    opp_1h: Optional[int] = None
+                    if len(me_ls) >= 2 and len(opp_ls) >= 2:
+                        try:
+                            team_1h = sum(
+                                int(float(q.get("value") if q.get("value") is not None else q.get("displayValue")))
+                                for q in me_ls[:2]
+                            )
+                            opp_1h = sum(
+                                int(float(q.get("value") if q.get("value") is not None else q.get("displayValue")))
+                                for q in opp_ls[:2]
+                            )
+                        except (TypeError, ValueError):
+                            team_1h, opp_1h = None, None
+                    item_rec: Dict[str, Any] = {
+                        "id": str(ev.get("id") or ""),
                         "date": str(ev.get("date") or "")[:10],
                         "team": team_short,
                         "opponent": opp_short,
@@ -200,7 +218,11 @@ class NBAService:
                         "score": f"{ms}-{os_}",
                         "result": "W" if ms > os_ else "L",
                         "total": ms + os_,
-                    })
+                    }
+                    if team_1h is not None and opp_1h is not None:
+                        item_rec["team_1h_score"] = team_1h
+                        item_rec["opp_1h_score"] = opp_1h
+                    recent.append(item_rec)
         except Exception:
             pass
         self._cache[ckey] = (time.time(), recent)
@@ -216,8 +238,14 @@ class NBAService:
         tz_key = canonical_tz_name(tz)
         today_user = user_today(tz_key)
         min_d = from_date or today_user
-        max_d = to_date if (to_date and to_date >= min_d) else None
-        key = f"games_v28:{tz_key}:{min_d.isoformat()}:{max_d.isoformat() if max_d else 'open'}:{int(include_finished_today)}"
+        if to_date is not None and to_date < min_d:
+            raise HTTPException(
+                status_code=422,
+                detail="Rango de fechas inválido: to_date no puede ser menor que from_date.",
+            )
+        max_d = to_date
+        is_exact_past_day = max_d is not None and min_d == max_d and min_d < today_user
+        key = f"games_v29:{tz_key}:{min_d.isoformat()}:{max_d.isoformat() if max_d else 'open'}:{int(include_finished_today)}"
         cached = self._cache.get(key)
         if cached and time.time() - cached[0] < 25:
             return cached[1]
@@ -235,7 +263,7 @@ class NBAService:
             for ev_list in day_lists:
                 for ev in ev_list:
                     st = ev.get("status", {}).get("type", {}).get("state", "pre")
-                    if st not in ("pre", "in") and not include_finished_today:
+                    if st not in ("pre", "in") and not include_finished_today and not is_exact_past_day:
                         continue
                     g_loc = utc_iso_to_user_date(ev["date"], tz_key)
                     if g_loc < min_d or (max_d is not None and g_loc > max_d):
@@ -272,6 +300,21 @@ class NBAService:
             if self.ledger is not None and hasattr(self.ledger, "get_category_calibration")
             else {}
         )
+        calib_temps = (
+            self.ledger.get_calibration_temperatures("nba")
+            if self.ledger is not None and hasattr(self.ledger, "get_calibration_temperatures")
+            else {}
+        )
+        platt_cal = (
+            self.ledger.get_platt_calibrator("nba")
+            if self.ledger is not None and hasattr(self.ledger, "get_platt_calibrator")
+            else None
+        )
+        killed_cats = (
+            self.ledger.get_killed_categories("nba")
+            if self.ledger is not None and hasattr(self.ledger, "get_killed_categories")
+            else None
+        )
 
         seen, games = set(), []
         for ev_list in day_lists:
@@ -282,7 +325,10 @@ class NBAService:
                     continue
                 g_local = utc_iso_to_user_date(ev["date"], tz_key)
                 if state == "post":
-                    if not (include_finished_today and g_local == today_user):
+                    allow_post = (include_finished_today and g_local == today_user) or (
+                        is_exact_past_day and g_local == min_d
+                    )
+                    if not allow_post:
                         continue
                 elif state not in ("pre", "in"):
                     continue
@@ -304,6 +350,7 @@ class NBAService:
                         f"{rt['wins']}-{rt['losses']}" if rt else "")
                     return {
                         "name": t.get("displayName"), "short": t.get("abbreviation") or t.get("shortDisplayName"),
+                        "logo": extract_espn_logo(t),
                         "record": rec, "off": rt.get("off", lg_avg), "allowed": rt.get("allowed", lg_avg),
                         "home_win_pct": rt.get("home_win_pct"),
                         "road_win_pct": rt.get("road_win_pct"),
@@ -323,24 +370,66 @@ class NBAService:
                     live=live if state == "in" else None,
                     market_odds=mkt_odds,
                     calibration_factors=calib,
+                    calibration_temperatures=calib_temps,
                     home_recent_games=team_recent_map.get(h_id, []),
                     away_recent_games=team_recent_map.get(a_id, []),
+                    platt_calibrator=platt_cal,
+                    killed_categories=killed_cats,
                 )
                 if self.ledger is not None and state == "pre":
-                    official_picks = [
-                        {**pk, "confidence": pk.get("confidence_label")}
-                        for pk in analysis["picks"]
-                        if pk.get("is_official")
-                    ]
-                    if official_picks:
-                        self.ledger.record_match_picks(
-                            "nba", "NBA", int(eid), hs["name"], as_["name"], ev["date"], official_picks,
-                        )
+                    nba_odds_map: Dict[str, float] = {}
+                    if mkt_odds and mkt_odds.get("home_win") is not None:
+                        p_hw = float(mkt_odds["home_win"])
+                        if 0.01 < p_hw < 0.99:
+                            for pk in analysis["picks"]:
+                                spec = pk.get("spec") or {}
+                                if spec.get("kind") == "ml":
+                                    side_p = p_hw if spec.get("side") == "home" else (1.0 - p_hw)
+                                    if 0.01 < side_p < 0.99:
+                                        nba_odds_map[str(pk["id"])] = round(1.0 / side_p, 4)
+                    mid = int(eid)
+                    if self.ledger.has_match("nba", mid):
+                        if nba_odds_map and hasattr(self.ledger, "update_closing_odds"):
+                            self.ledger.update_closing_odds("nba", mid, nba_odds_map)
+                    else:
+                        official_picks = [
+                            {
+                                **pk,
+                                "raw_probability": pk.get("raw_probability", pk.get("probability")),
+                                "confidence": pk.get("confidence_label") or "Media-Alta",
+                                "published": True,
+                                "opening_market_odds": nba_odds_map.get(str(pk["id"])),
+                            }
+                            for pk in analysis["picks"]
+                            if pk.get("is_official")
+                        ][:1]
+                        shadow_picks = [
+                            {
+                                **pk,
+                                "raw_probability": pk.get("raw_probability", pk.get("probability")),
+                                "confidence": pk.get("confidence_label") or "Sombra",
+                                "published": False,
+                                "opening_market_odds": nba_odds_map.get(str(pk["id"])),
+                            }
+                            for pk in analysis["picks"]
+                            if not pk.get("is_official")
+                        ][:2]
+                        picks_to_record = official_picks + shadow_picks
+                        if picks_to_record:
+                            self.ledger.record_match_picks(
+                                "nba", "NBA", mid, hs["name"], as_["name"], ev["date"], picks_to_record,
+                            )
                 games.append({
-                    "id": int(eid), "date": ev["date"], "local_date": g_local.isoformat(), "state": state,
+                    "id": int(eid), "date": ev["date"], "local_date": g_local.isoformat(),
+                    "local_time": utc_iso_to_user_time(ev["date"], tz_key) or None,
+                    "time_valid": True,
+                    "state": state,
                     "venue": (ev["competitions"][0].get("venue") or {}).get("fullName"),
                     "home": {k: hs[k] for k in ("name", "short", "record")},
                     "away": {k: as_[k] for k in ("name", "short", "record")},
+                    "home_logo": hs.get("logo"),
+                    "away_logo": as_.get("logo"),
+                    "league_logo": get_league_logo_url("NBA"),
                     "ratings": {"home_off": round(hs["off"], 1), "home_def": round(hs["allowed"], 1),
                                 "away_off": round(as_["off"], 1), "away_def": round(as_["allowed"], 1)},
                     "live": live, "analysis": analysis,

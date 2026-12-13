@@ -271,6 +271,62 @@ def test_multi_engine_json_contracts():
     assert "summary" in rep_resp.json()
 
 
+def test_f5a_strict_date_range_422_and_exact_past_or_empty_day():
+    # 1. Invalid range (to_date < from_date) must return HTTP 422 instead of silently opening window
+    bad_fb = client.get(
+        "/api/matches/predictions?league_code=PL&from_date=2026-12-10&to_date=2026-12-08"
+    )
+    assert bad_fb.status_code == 422
+
+    bad_nba = client.get("/api/nba/games?from_date=2026-12-10&to_date=2026-12-08")
+    assert bad_nba.status_code == 422
+
+    # 2. Exact date without matches (e.g. off-season July 15 for NBA / UCL) returns honest empty [] and exact to_date
+    off_day = "2020-04-15"
+    empty_fb = client.get(
+        f"/api/matches/predictions?league_code=CL&from_date={off_day}&to_date={off_day}"
+    )
+    assert empty_fb.status_code == 200
+    fb_payload = empty_fb.json()
+    assert fb_payload["from_date"] == off_day
+    assert fb_payload["to_date"] == off_day
+    assert fb_payload["is_demo_data"] is False
+    for m in fb_payload["matches"]:
+        assert m["local_date"] == off_day
+
+    empty_nba = client.get(
+        f"/api/nba/games?from_date={off_day}&to_date={off_day}"
+    )
+    assert empty_nba.status_code == 200
+    nba_payload = empty_nba.json()
+    assert nba_payload["from_date"] == off_day
+    assert nba_payload["to_date"] == off_day
+    for g in nba_payload["games"]:
+        assert g["local_date"] == off_day
+
+
+def test_f7a_additive_contracts():
+    w = client.get("/api/overview/welcome?tz=America/Mexico_City")
+    assert w.status_code == 200
+    data = w.json()
+    for pk in data.get("top_picks", []) + data.get("tomorrow_picks", []):
+        assert "local_time" in pk
+        if "team_comparison" in pk and pk["team_comparison"] is not None:
+            assert "home" in pk["team_comparison"] and "away" in pk["team_comparison"]
+        for rm in pk.get("recent_matches", []):
+            assert "stat_label" in rm
+
+
+def test_f9a_past_match_stats_endpoint():
+    resp = client.get("/api/matches/000000/stats?league_code=PL")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["match_id"] == "000000"
+    assert "available" in body
+    assert "final_score" in body
+    assert "half_time_score" in body
+
+
 if __name__ == "__main__":
     test_exact_date_filter_and_welcome_overview()
     test_nba_games_endpoint()
@@ -282,4 +338,6 @@ if __name__ == "__main__":
     test_player_props_leaders_endpoint()
     test_custom_predict_and_simulate()
     test_multi_engine_json_contracts()
+    test_f7a_additive_contracts()
+    test_f9a_past_match_stats_endpoint()
     print("ALL LIVE 2026-11-26+ API & DASHBOARD TESTS PASSED!")

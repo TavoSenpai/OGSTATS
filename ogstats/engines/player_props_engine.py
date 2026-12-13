@@ -14,6 +14,20 @@ class PlayerPropsEngine:
     Automatically transfers penalty-taking duties and shot share when teammates are absent.
     """
 
+    POSITION_PRIORS: Dict[str, Dict[str, float]] = {
+        "FWD": {"npxg": 0.42, "shots": 2.65, "sot": 1.05},
+        "MID": {"npxg": 0.18, "shots": 1.55, "sot": 0.55},
+        "DEF": {"npxg": 0.06, "shots": 0.65, "sot": 0.20},
+        "GK": {"npxg": 0.01, "shots": 0.05, "sot": 0.02},
+    }
+
+    @classmethod
+    def _shrink_rate(cls, observed: float, pos: str, metric: str, expected_minutes: float) -> float:
+        """Empirical Bayes shrinkage toward positional prior to curb hot-streak selection bias."""
+        prior = cls.POSITION_PRIORS.get(str(pos or "MID").upper(), cls.POSITION_PRIORS["MID"])[metric]
+        w_obs = 0.65 if float(expected_minutes) >= 65.0 else 0.45
+        return max(0.01, w_obs * float(observed) + (1.0 - w_obs) * prior)
+
     @staticmethod
     def _prob_at_least(k_min: int, lmbda: float) -> float:
         if lmbda <= 0:
@@ -47,7 +61,8 @@ class PlayerPropsEngine:
         raw_player_xgs: List[float] = []
         for p in available:
             mins_ratio = p.expected_minutes / 90.0
-            base_xg = p.npxg_per_90 * mins_ratio
+            shrunk_npxg = self._shrink_rate(p.npxg_per_90, p.position, "npxg", p.expected_minutes)
+            base_xg = shrunk_npxg * mins_ratio
             if p.id == pen_taker.id:
                 base_xg += pen_xg_boost
             raw_player_xgs.append(max(0.01, base_xg))
@@ -74,10 +89,13 @@ class PlayerPropsEngine:
             starter_factor = 1.05 if p.expected_minutes >= 75 else 0.45
             first_scorer_prob = min(anytime_prob * 0.85, goal_share_of_match * (1.0 - prob_no_goal) * starter_factor)
 
-            # Shots & Shots on Target (xSOT)
+            # Shots & Shots on Target (xSOT) with positional EB shrinkage & starter-minutes discount
             usage_shot_bump = 1.0 + max(0.0, (scale_factor - 1.0) * 0.55)
-            exp_shots = max(0.15, p.shots_per_90 * mins_ratio * env_shot_mult * usage_shot_bump)
-            exp_sot = max(0.06, p.sot_per_90 * mins_ratio * env_shot_mult * usage_shot_bump)
+            starter_discount = 1.0 if p.expected_minutes >= 75.0 else max(0.45, p.expected_minutes / 78.0)
+            shrunk_shots = self._shrink_rate(p.shots_per_90, p.position, "shots", p.expected_minutes)
+            shrunk_sot = self._shrink_rate(p.sot_per_90, p.position, "sot", p.expected_minutes)
+            exp_shots = max(0.15, shrunk_shots * mins_ratio * env_shot_mult * usage_shot_bump * starter_discount)
+            exp_sot = max(0.06, shrunk_sot * mins_ratio * env_shot_mult * usage_shot_bump * starter_discount)
             if p.id == pen_taker.id:
                 exp_sot += 0.12
 

@@ -142,3 +142,110 @@ def test_fixtures_cache_dual_and_worker_dry_run(tmp_path):
     assert cache.get_stale("espn_raw:PL:20261207") == {"events": [1, 2]}
 
     assert worker_main(["--task", "all", "--dry-run"]) == 0
+
+
+def test_f15_bearer_auth_security_headers_and_prod_hardening(monkeypatch):
+    # 1. Production mode disables /docs, /redoc, /openapi.json, localhost CORS defaults, and LAN IP leak
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "ALLOWED_ORIGINS", "")
+    assert settings.is_production is True
+    assert settings.allowed_origins_list == []
+
+    prod_client = TestClient(create_app())
+    for doc_path in ("/docs", "/redoc", "/openapi.json"):
+        r_doc = prod_client.get(doc_path)
+        assert r_doc.status_code == 404
+
+    health = prod_client.get("/api/health")
+    assert health.status_code == 200
+    assert health.headers.get("x-content-type-options") == "nosniff"
+    assert health.headers.get("x-frame-options") == "DENY"
+    assert health.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    assert "camera=()" in (health.headers.get("permissions-policy") or "")
+    assert "max-age=31536000" in (health.headers.get("strict-transport-security") or "")
+    csp = health.headers.get("content-security-policy") or ""
+    assert "default-src 'self'" in csp
+    assert "https://a.espncdn.com" in csp
+    assert "frame-ancestors 'none'" in csp
+
+    mob = prod_client.get("/api/overview/mobile-info")
+    assert mob.status_code == 200
+    assert mob.json()["is_lan_available"] is False
+    assert mob.json()["lan_ip"] == ""
+
+    # 2. Dual Admin Auth: Authorization: Bearer <token>
+    monkeypatch.setattr(settings, "ADMIN_TOKEN", "prod-bearer-secret-123")
+
+    async def fake_settle_due():
+        return {
+            "checked": 1,
+            "won": 1,
+            "lost": 0,
+            "void": 0,
+            "still_pending": 0,
+            "failed": 0,
+            "provider_blocked": False,
+        }
+
+    monkeypatch.setattr(reports_router.settlement_service, "settle_due", fake_settle_due)
+
+    bad_bearer = prod_client.post(
+        "/api/reports/settle",
+        headers={"Authorization": "Bearer wrong-token"},
+    )
+    assert bad_bearer.status_code == 401
+
+    ok_bearer = prod_client.post(
+        "/api/reports/settle",
+        headers={"Authorization": "Bearer prod-bearer-secret-123"},
+    )
+    assert ok_bearer.status_code == 200
+    assert ok_bearer.json()["won"] == 1
+
+
+def test_f15_payload_limit_pydantic_bounds_and_sanitized_500(monkeypatch):
+    limiter.reset()
+    try:
+        # 1. 413 Payload Too Large when body exceeds MAX_REQUEST_BODY_BYTES
+        monkeypatch.setattr(settings, "MAX_REQUEST_BODY_BYTES", 256)
+        client = TestClient(create_app(), raise_server_exceptions=False)
+
+        huge_body = '{"home_team":"' + ("A" * 400) + '","away_team":"B"}'
+        r_413 = client.post(
+            "/api/predict",
+            content=huge_body,
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_413.status_code == 413
+        assert r_413.json() == {"detail": "Payload Too Large"}
+
+        # 2. Pydantic bounds reject invalid/abusive values with 422
+        monkeypatch.setattr(settings, "MAX_REQUEST_BODY_BYTES", 65536)
+        r_bad_xg = client.post(
+            "/api/predict",
+            json={"home_team": "Arsenal", "away_team": "Chelsea", "lambda_home": 99.0},
+        )
+        assert r_bad_xg.status_code == 422
+
+        r_too_many_ids = client.post(
+            "/api/predict",
+            json={
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "unavailable_player_ids": [f"p{i}" for i in range(45)],
+            },
+        )
+        assert r_too_many_ids.status_code == 422
+
+        # 3. Unhandled server exceptions return sanitized 500 without leaking internals
+        def _boom_build_report(*_args, **_kwargs):
+            raise RuntimeError("SELECT * FROM secret_table WHERE password='leaked'")
+
+        monkeypatch.setattr(reports_router.picks_ledger, "build_report", _boom_build_report)
+        r_500 = client.get("/api/reports/picks?auto_settle=false")
+        assert r_500.status_code == 500
+        assert r_500.json() == {"detail": "Internal server error"}
+        assert "secret_table" not in r_500.text
+        assert "leaked" not in r_500.text
+    finally:
+        limiter.reset()

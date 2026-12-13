@@ -224,9 +224,15 @@ def get_lan_ipv4() -> str:
     return "127.0.0.1"
 
 
+_DEFAULT_DEV_ORIGINS = (
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
+)
+
+
 class Settings(BaseModel):
     APP_NAME: str = "OGSTATS Football Analytics & Quant Engine"
     VERSION: str = "2.1.0"
+    ENV: str = os.getenv("ENV", "development").strip().lower()
     DEBUG: bool = os.getenv("DEBUG", "True").lower() in ("true", "1")
     FOOTBALL_DATA_API_KEY: str = os.getenv("FOOTBALL_DATA_API_KEY", "")
     API_FOOTBALL_KEY: str = os.getenv("API_FOOTBALL_KEY", "")
@@ -239,18 +245,24 @@ class Settings(BaseModel):
     REDIS_URL: str = os.getenv("REDIS_URL", "")
     # Set to "false" in production when the worker cron settles picks (GET /api/reports/picks then skips ESPN calls).
     AUTO_SETTLE_ON_READ: bool = os.getenv("AUTO_SETTLE_ON_READ", "true").lower() in ("true", "1")
-    ALLOWED_ORIGINS: str = os.getenv(
-        "ALLOWED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000",
-    )
+    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "")
     ADMIN_TOKEN: str = os.getenv("ADMIN_TOKEN", "")
     RATE_LIMIT_DEFAULT: str = os.getenv("RATE_LIMIT_DEFAULT", "60/minute")
+    RATE_LIMIT_HEAVY: str = os.getenv("RATE_LIMIT_HEAVY", "20/minute")
     RATE_LIMIT_SIMULATE: str = os.getenv("RATE_LIMIT_SIMULATE", "10/minute")
+    MAX_REQUEST_BODY_BYTES: int = int(os.getenv("MAX_REQUEST_BODY_BYTES", "65536"))
+
+    @property
+    def is_production(self) -> bool:
+        return (self.ENV or "").strip().lower() == "production"
 
     @property
     def allowed_origins_list(self) -> List[str]:
+        raw_origins = (self.ALLOWED_ORIGINS or "").strip()
+        if not raw_origins and not self.is_production:
+            raw_origins = _DEFAULT_DEV_ORIGINS
         origins: List[str] = []
-        for raw in (self.ALLOWED_ORIGINS or "").split(","):
+        for raw in raw_origins.split(","):
             cleaned = raw.strip().rstrip("/")
             if cleaned and cleaned != "*" and cleaned not in origins:
                 origins.append(cleaned)

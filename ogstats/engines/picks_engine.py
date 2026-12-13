@@ -1,6 +1,20 @@
 """Quantitative Multi-Market Picks Recommendation Engine with Market Edge, Calibration & Scout Evidence."""
 
-from typing import Any, Dict, List, Optional
+from typing import AbstractSet, Any, Dict, List, Optional
+
+from ogstats.engines.calibration import (
+    HierarchicalPlattCalibrator,
+    blend_logit_probabilities,
+    calibrated_confidence_tier,
+)
+from ogstats.engines.live_progression_engine import is_live_pick_valid
+from ogstats.engines.statistical_guards import (
+    MIN_PUBLISHED_PROB,
+    apply_temperature_scaling,
+    are_picks_redundant,
+    compute_cross_market_bonus,
+    is_shadow_pick,
+)
 
 
 class PicksRecommendationEngine:
@@ -120,6 +134,12 @@ class PicksRecommendationEngine:
         if edge_pct is not None:
             score += max(-6.0, min(10.0, float(edge_pct) * 1.0))
 
+        # Balance de momios sin castigar favoritos claros de alta probabilidad
+        if 1.50 <= fair_odd <= 2.15 and prob >= 0.55:
+            score += 3.0
+        elif 2.15 < fair_odd <= 2.50 and prob >= 0.50:
+            score += 1.5
+
         return round(score, 2)
 
     @classmethod
@@ -158,6 +178,49 @@ class PicksRecommendationEngine:
                 int(o.get("confidence_score", 0)),
             ),
         )
+
+    @classmethod
+    def _select_optimal_line(
+        cls,
+        options: List[Dict[str, Any]],
+        escalation_steps: Optional[Dict[str, List[str]]] = None,
+        min_operable_odd: float = 1.42,
+        promote_prob: float = 0.55,
+        alt_min_prob: float = 0.48,
+    ) -> Optional[Dict[str, Any]]:
+        primary_pool = [o for o in options if float(o.get("probability") or 0.0) >= promote_prob]
+        base = cls._select_best_by_value(primary_pool or options)
+        if not base:
+            return None
+        if float(base.get("fair_odd") or 9.0) >= min_operable_odd or not escalation_steps:
+            return base
+
+        by_id = {str(o.get("id")): o for o in options}
+        for next_id in escalation_steps.get(str(base.get("id")), []):
+            nxt = by_id.get(next_id)
+            if not nxt:
+                continue
+            nxt_p = float(nxt.get("probability") or 0.0)
+            nxt_odd = float(nxt.get("fair_odd") or 0.0)
+            if nxt_p >= promote_prob and nxt_odd >= min_operable_odd:
+                if (
+                    nxt_p >= MIN_PUBLISHED_PROB
+                    and float(nxt.get("confluence_score", 0.0)) >= 66.0
+                    and not is_shadow_pick("football", str(nxt.get("category") or ""), nxt_p)
+                ):
+                    nxt["is_official"] = True
+                return nxt
+            if alt_min_prob <= nxt_p < promote_prob and nxt_odd >= min_operable_odd and "value_alternative" not in base:
+                base["value_alternative"] = {
+                    "selection": nxt["selection"],
+                    "market_label": nxt["market_label"],
+                    "probability": nxt["probability"],
+                    "probability_pct": nxt["probability_pct"],
+                    "fair_odd": nxt["fair_odd"],
+                    "american_odd": nxt.get("american_odd") or cls._american_odd(nxt_p),
+                    "rationale": nxt.get("rationale", ""),
+                }
+        return base
 
     @staticmethod
     def _confidence_tier(score: int, is_prop: bool = False) -> str:
@@ -214,6 +277,7 @@ class PicksRecommendationEngine:
             ev_res = evaluator(g) if evaluator is not None else None
             stat_lbl = stat_label_fn(g) if stat_label_fn is not None else None
             out.append({
+                "event_id": str(g.get("id") or "") or None,
                 "date": str(g.get("date") or "")[:10],
                 "matchup": matchup,
                 "score": score,
@@ -223,6 +287,69 @@ class PicksRecommendationEngine:
                 "competition": str(g.get("competition") or ""),
             })
         return out
+
+    @classmethod
+    def _build_team_comparison(
+        cls,
+        home_label: str,
+        away_label: str,
+        metric_label: str,
+        h_games: List[Dict[str, Any]],
+        a_games: List[Dict[str, Any]],
+        home_eval: Optional[Any] = None,
+        away_eval: Optional[Any] = None,
+        stat_label_fn: Optional[Any] = None,
+        home_condition: Optional[str] = None,
+        away_condition: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        h_matches = cls._build_recent_history(h_games, home_eval, stat_label_fn)
+        a_matches = cls._build_recent_history(a_games, away_eval or home_eval, stat_label_fn)
+        h_hits = sum(1 for m in h_matches if m["hit"] is True)
+        h_tot = sum(1 for m in h_matches if m["hit"] is not None)
+        a_hits = sum(1 for m in a_matches if m["hit"] is True)
+        a_tot = sum(1 for m in a_matches if m["hit"] is not None)
+
+        if home_condition and away_condition and home_condition != away_condition:
+            if h_tot > 0 and a_tot > 0:
+                summary_text = f"{home_label} {home_condition.lower()} en {h_hits}/{h_tot} · {away_label} {away_condition.lower()} en {a_hits}/{a_tot}"
+            elif h_tot > 0:
+                summary_text = f"{home_label} {home_condition.lower()} en {h_hits}/{h_tot}"
+            elif a_tot > 0:
+                summary_text = f"{away_label} {away_condition.lower()} en {a_hits}/{a_tot}"
+            else:
+                summary_text = "Sin historial suficiente para esta métrica"
+        elif h_tot > 0 and a_tot > 0:
+            summary_text = f"Se cumplió en {h_hits} de {h_tot} de {home_label} y {a_hits} de {a_tot} de {away_label}"
+        elif h_tot > 0:
+            summary_text = f"Se cumplió en {h_hits} de {h_tot} de {home_label}"
+        elif a_tot > 0:
+            summary_text = f"Se cumplió en {a_hits} de {a_tot} de {away_label}"
+        else:
+            summary_text = "Sin historial suficiente para esta métrica"
+
+        home_side: Dict[str, Any] = {
+            "team": home_label,
+            "hits": h_hits,
+            "total": h_tot,
+            "matches": h_matches,
+        }
+        away_side: Dict[str, Any] = {
+            "team": away_label,
+            "hits": a_hits,
+            "total": a_tot,
+            "matches": a_matches,
+        }
+        if home_condition:
+            home_side["condition_label"] = home_condition
+        if away_condition:
+            away_side["condition_label"] = away_condition
+
+        return {
+            "metric_label": metric_label,
+            "summary_text": summary_text,
+            "home": home_side,
+            "away": away_side,
+        }
 
     @classmethod
     def _attach_evidence(
@@ -263,13 +390,22 @@ class PicksRecommendationEngine:
         away_form: Optional[str] = None,
         market_odds: Optional[Dict[str, Any]] = None,
         calibration_factors: Optional[Dict[str, float]] = None,
+        calibration_temperatures: Optional[Dict[str, float]] = None,
+        regression_signals: Optional[Dict[str, float]] = None,
+        league_code: str = "PL",
         home_recent_games: Optional[List[Dict[str, Any]]] = None,
         away_recent_games: Optional[List[Dict[str, Any]]] = None,
         monte_carlo: Optional[Dict[str, Any]] = None,
+        live_progression: Optional[Dict[str, Any]] = None,
+        platt_calibrator: Optional[HierarchicalPlattCalibrator] = None,
+        killed_categories: Optional[AbstractSet[str]] = None,
     ) -> List[Dict[str, Any]]:
         candidates: List[Dict[str, Any]] = []
         calib = calibration_factors or {}
+        temps = calibration_temperatures or {}
+        reg_sig = regression_signals or {}
         mkt = market_odds or {}
+        raw_prob_map: Dict[Any, float] = {}
         h_rec = list(home_recent_games or [])
         a_rec = list(away_recent_games or [])
         combined_rec = sorted(h_rec[:3] + a_rec[:2], key=lambda x: str(x.get("date") or ""), reverse=True)[:5]
@@ -277,11 +413,28 @@ class PicksRecommendationEngine:
         h2h_matches = h2h.get("recent_matches") or []
 
         def _cal(cat: str, p: float, mkt_p: Optional[float] = None) -> float:
+            if platt_calibrator is not None:
+                raw_adj = max(0.05, min(0.94, float(p)))
+                if mkt_p is not None and 0.05 < float(mkt_p) < 0.95:
+                    raw_adj = blend_logit_probabilities(raw_adj, float(mkt_p), w_model=0.65, w_market=0.35)
+                raw_adj = max(0.05, min(0.94, raw_adj))
+                cal_adj = max(
+                    0.05,
+                    min(0.94, platt_calibrator.predict("football", cat, raw_adj, league=league_code)),
+                )
+                raw_prob_map[(cat, round(cal_adj, 6))] = round(raw_adj, 4)
+                return cal_adj
+
             f = float(calib.get(cat, 1.0))
             adj = max(0.05, min(0.94, p * f))
             if mkt_p is not None and 0.05 < float(mkt_p) < 0.95:
-                adj = 0.65 * adj + 0.35 * float(mkt_p)
-            return max(0.05, min(0.94, adj))
+                adj = blend_logit_probabilities(adj, float(mkt_p), w_model=0.65, w_market=0.35)
+            t = float(temps.get(cat, 1.0))
+            if t > 1.0:
+                adj = apply_temperature_scaling(adj, t)
+            adj = max(0.05, min(0.94, adj))
+            raw_prob_map[(cat, round(adj, 6))] = round(float(p), 4)
+            return adj
 
         p_elo_home = 1.0 / (1.0 + 10.0 ** (-(float(elo_home) - float(elo_away) + 60.0) / 400.0))
         prob_shifts = (absences_impact or {}).get("probability_shifts_pp") or {}
@@ -303,13 +456,13 @@ class PicksRecommendationEngine:
 
             # 1. Elo alignment (Resultado / 1er Tiempo side)
             elo_aligned = True
-            if pid in ("outcome_home", "outcome_1x", "ht_outcome_home", "ht_outcome_1x"):
+            if pid in ("outcome_home", "outcome_1x", "outcome_dnb_home", "ht_outcome_home", "ht_outcome_1x"):
                 if p_elo_home >= 0.52:
                     score += 6.0
                 elif p_elo_home < 0.44:
                     elo_aligned = False
                     score -= 10.0
-            elif pid in ("outcome_away", "outcome_x2", "ht_outcome_away", "ht_outcome_x2"):
+            elif pid in ("outcome_away", "outcome_x2", "outcome_dnb_away", "ht_outcome_away", "ht_outcome_x2"):
                 if p_elo_home <= 0.48:
                     score += 6.0
                 elif p_elo_home > 0.56:
@@ -322,7 +475,7 @@ class PicksRecommendationEngine:
             shift_a = float(prob_shifts.get("away_win_pp", 0.0) or 0.0)
             dx_h = float(xg_deltas.get("xg_home_delta", 0.0) or 0.0)
             dx_a = float(xg_deltas.get("xg_away_delta", 0.0) or 0.0)
-            if pid in ("outcome_home", "outcome_1x", "ht_outcome_home", "ht_outcome_1x"):
+            if pid in ("outcome_home", "outcome_1x", "outcome_dnb_home", "ht_outcome_home", "ht_outcome_1x"):
                 if shift_h <= -5.0 or dx_h <= -0.30:
                     war_stable = False
                     score -= 8.0
@@ -330,7 +483,7 @@ class PicksRecommendationEngine:
                     score += 4.0
                 else:
                     score += 2.0
-            elif pid in ("outcome_away", "outcome_x2", "ht_outcome_away", "ht_outcome_x2"):
+            elif pid in ("outcome_away", "outcome_x2", "outcome_dnb_away", "ht_outcome_away", "ht_outcome_x2"):
                 if shift_a <= -5.0 or dx_a <= -0.30:
                     war_stable = False
                     score -= 8.0
@@ -377,6 +530,18 @@ class PicksRecommendationEngine:
             score += max(-4.0, min(5.0, (cal_f - 1.0) * 28.0))
             if edge is not None:
                 score += max(-4.0, min(8.0, float(edge) * 1.0))
+            if cat == "1er Tiempo" and fair_odd < 1.55:
+                score -= 6.0
+            score += compute_cross_market_bonus(
+                league_code=league_code,
+                xg_h=float(prediction["expected_goals"]["home"]),
+                xg_a=float(prediction["expected_goals"]["away"]),
+                corners_h=float((corners.get("expected") or {}).get("home", 0.0)),
+                corners_a=float((corners.get("expected") or {}).get("away", 0.0)),
+                rigor_index=float((cards.get("referee") or {}).get("rigor_index", 1.0)),
+                pick_id=pid,
+                category=cat,
+            )
 
             confluence_score = round(max(0.0, min(100.0, score)), 1)
             profile = self._classify_pick_profile(fair_odd)
@@ -394,11 +559,61 @@ class PicksRecommendationEngine:
                     and not contradicted
                 )
 
+            if cat == "1er Tiempo":
+                is_off = bool(is_off and fair_odd >= 1.55 and confluence_score >= 72.0)
+
             if cat in ("Jugador", "Goleador"):
                 is_off = False
 
+            pk["raw_probability"] = raw_prob_map.get((cat, round(prob, 6)), round(prob, 4))
+            is_sh = is_shadow_pick(
+                "football",
+                cat,
+                prob,
+                edge_pct=edge,
+                league=league_code,
+                killed_categories=killed_categories,
+            ) or (not is_off)
+            if platt_calibrator is not None:
+                pk["confidence_label"] = platt_calibrator.confidence_tier(
+                    "football",
+                    cat,
+                    prob,
+                    is_shadow=is_sh,
+                    is_prop=cat in ("Jugador", "Goleador"),
+                )
+            else:
+                pk["confidence_label"] = calibrated_confidence_tier(
+                    prob,
+                    is_shadow=is_sh,
+                    is_prop=cat in ("Jugador", "Goleador"),
+                )
             pk["pick_profile"] = profile
             pk["american_odd"] = self._american_odd(prob)
+            book_odds = mkt.get("book_odds") or {}
+            pid_to_mkt = {
+                "outcome_home": "home_win",
+                "outcome_away": "away_win",
+                "outcome_draw": "draw",
+                "goals_o15": "over_1_5",
+                "goals_u15": "under_1_5",
+                "goals_o25": "over_2_5",
+                "goals_u25": "under_2_5",
+                "goals_o35": "over_3_5",
+                "goals_u35": "under_3_5",
+            }
+            mkt_key = pid_to_mkt.get(pid)
+            mkt_odd_val = book_odds.get(mkt_key) if mkt_key else None
+            if mkt_odd_val is None and mkt_key and mkt.get(mkt_key):
+                pv = float(mkt[mkt_key])
+                if 0.02 < pv < 0.98:
+                    mkt_odd_val = 1.0 / pv
+            if mkt_odd_val is not None and float(mkt_odd_val) > 1.01:
+                mo = round(float(mkt_odd_val), 2)
+                pk["market_odd"] = mo
+                pk["ev_pct"] = round((prob * mo - 1.0) * 100.0, 2)
+                if mkt.get("provider"):
+                    pk["bookmaker_source"] = str(mkt["provider"])
             pk["confluence_score"] = confluence_score
             pk["confluence_breakdown"] = {
                 "elo_aligned": elo_aligned,
@@ -429,19 +644,28 @@ class PicksRecommendationEngine:
         h2h_avg_g = float(h2h.get("avg_total_goals", 0.0))
 
         # 1. Outcome Market (1X2 / Double Chance) with Value-Utility, Market Contrast & Form Confluence
+        _res_stat_lbl = lambda g: (
+            f"Ganó {g.get('score') or ''}".strip()
+            if str(g.get("result", "")).upper() == "W"
+            else (
+                f"Empató {g.get('score') or ''}".strip()
+                if str(g.get("result", "")).upper() == "D"
+                else f"Perdió {g.get('score') or ''}".strip()
+            )
+        )
         outcome_options: List[Dict[str, Any]] = []
         if 0.42 <= p1 <= 0.94:
             edge = round((p1 - float(mkt_p1)) * 100.0, 1) if mkt_p1 else None
             if edge is None or edge >= -4.5:
                 ev_1 = lambda g: str(g.get("result", "")).upper() == "W"
-                rec_list = self._build_recent_history(h_rec, ev_1)
+                rec_list = self._build_recent_history(h_rec, ev_1, stat_label_fn=_res_stat_lbl)
                 dots = [1 if m["hit"] else 0 for m in rec_list] if len(rec_list) >= 3 else (self._form_dots_for_side(home_form, "win") or self._prob_to_trend_dots(p1, seed))
                 form_bonus = 4 if sum(dots) >= 3 else (-3 if sum(dots) <= 1 else 0)
                 edge_bonus = int(round(max(-4.0, min(7.0, edge * 1.1)))) if edge is not None else 0
                 score = min(94, int(round(p1 * 112)) + form_bonus + edge_bonus)
-                tags = [f"xG {xg_h:.2f} vs {xg_a:.2f}", f"Elo +{max(0, elo_diff)} local"]
+                tags = [f"Goles esp.: {xg_h:.2f} vs {xg_a:.2f}", f"Elo +{max(0, elo_diff)} local"]
                 if has_h2h and h2h["home_team_wins"] > h2h["away_team_wins"]:
-                    tags[1] = f"H2H {h2h['home_team_wins']}V-{h2h['draws']}E-{h2h['away_team_wins']}D"
+                    tags[1] = f"Historial {h2h['home_team_wins']}V-{h2h['draws']}E-{h2h['away_team_wins']}D"
                 pk = self._attach_evidence(
                     {
                         "id": "outcome_home",
@@ -454,24 +678,31 @@ class PicksRecommendationEngine:
                         "confidence_score": score,
                         "confidence_label": self._confidence_tier(score),
                         "is_official": p1 >= 0.68 and (edge is None or edge >= -3.0),
-                        "rationale": f"Superioridad local en xG ({xg_h:.2f} vs {xg_a:.2f}) y Elo {int(elo_home)} vs {int(elo_away)}.",
+                        "rationale": f"Superioridad local en goles esp. ({xg_h:.2f} vs {xg_a:.2f}) y Elo {int(elo_home)} vs {int(elo_away)}.",
                     },
                     dots,
                     tags,
                     edge,
                     rec_list,
                 )
+                pk["team_comparison"] = self._build_team_comparison(
+                    home_short, away_short, "Victoria local", h_rec, a_rec,
+                    home_eval=ev_1, away_eval=lambda g: str(g.get("result", "")).upper() == "L",
+                    stat_label_fn=_res_stat_lbl,
+                    home_condition="Ganó",
+                    away_condition="Perdió",
+                )
                 outcome_options.append(_apply_multi_engine(self._enrich_pick_value(pk, h_rec, h2h_matches, ev_1)))
         if 0.42 <= p2 <= 0.94:
             edge = round((p2 - float(mkt_p2)) * 100.0, 1) if mkt_p2 else None
             if edge is None or edge >= -4.5:
                 ev_2 = lambda g: str(g.get("result", "")).upper() == "W"
-                rec_list = self._build_recent_history(a_rec, ev_2)
+                rec_list = self._build_recent_history(a_rec, ev_2, stat_label_fn=_res_stat_lbl)
                 dots = [1 if m["hit"] else 0 for m in rec_list] if len(rec_list) >= 3 else (self._form_dots_for_side(away_form, "win") or self._prob_to_trend_dots(p2, seed + 1))
                 form_bonus = 4 if sum(dots) >= 3 else (-3 if sum(dots) <= 1 else 0)
                 edge_bonus = int(round(max(-4.0, min(7.0, edge * 1.1)))) if edge is not None else 0
                 score = min(93, int(round(p2 * 114)) + form_bonus + edge_bonus)
-                tags = [f"xG visita {xg_a:.2f} vs {xg_h:.2f}", f"Elo {int(elo_away)} vs {int(elo_home)}"]
+                tags = [f"Goles esp. visita {xg_a:.2f} vs {xg_h:.2f}", f"Elo {int(elo_away)} vs {int(elo_home)}"]
                 pk = self._attach_evidence(
                     {
                         "id": "outcome_away",
@@ -484,12 +715,19 @@ class PicksRecommendationEngine:
                         "confidence_score": score,
                         "confidence_label": self._confidence_tier(score),
                         "is_official": p2 >= 0.68 and (edge is None or edge >= -3.0),
-                        "rationale": f"Ventaja visitante en generación ofensiva ({xg_a:.2f} xG) y diferencial Elo ({-elo_diff:+d}).",
+                        "rationale": f"Ventaja visitante en generación ofensiva ({xg_a:.2f} goles esp.) y diferencial Elo ({-elo_diff:+d}).",
                     },
                     dots,
                     tags,
                     edge,
                     rec_list,
+                )
+                pk["team_comparison"] = self._build_team_comparison(
+                    home_short, away_short, "Victoria visita", h_rec, a_rec,
+                    home_eval=lambda g: str(g.get("result", "")).upper() == "L", away_eval=ev_2,
+                    stat_label_fn=_res_stat_lbl,
+                    home_condition="Perdió",
+                    away_condition="Ganó",
                 )
                 outcome_options.append(_apply_multi_engine(self._enrich_pick_value(pk, a_rec, h2h_matches, ev_2)))
 
@@ -499,7 +737,7 @@ class PicksRecommendationEngine:
             mkt_1x = (float(mkt_p1) + float(mkt_px)) if (mkt_p1 and mkt_px) else None
             edge = round((p_1x - mkt_1x) * 100.0, 1) if mkt_1x else None
             ev_1x = lambda g: str(g.get("result", "")).upper() in ("W", "D")
-            rec_list = self._build_recent_history(h_rec, ev_1x)
+            rec_list = self._build_recent_history(h_rec, ev_1x, stat_label_fn=_res_stat_lbl)
             dots = [1 if m["hit"] else 0 for m in rec_list] if len(rec_list) >= 3 else (self._form_dots_for_side(home_form, "unbeaten") or self._prob_to_trend_dots(p_1x, seed + 2))
             score = min(86, int(round(p_1x * 99)) + (3 if sum(dots) >= 4 else 0))
             pk = self._attach_evidence(
@@ -521,12 +759,19 @@ class PicksRecommendationEngine:
                 edge,
                 rec_list,
             )
+            pk["team_comparison"] = self._build_team_comparison(
+                home_short, away_short, "Local o Empate (1X)", h_rec, a_rec,
+                home_eval=ev_1x, away_eval=lambda g: str(g.get("result", "")).upper() in ("L", "D"),
+                stat_label_fn=_res_stat_lbl,
+                home_condition="Ganó o empató",
+                away_condition="No ganó",
+            )
             outcome_options.append(_apply_multi_engine(self._enrich_pick_value(pk, h_rec, h2h_matches, ev_1x)))
         elif p2 > p1 and 0.62 <= p_x2 <= 0.92:
             mkt_x2 = (float(mkt_p2) + float(mkt_px)) if (mkt_p2 and mkt_px) else None
             edge = round((p_x2 - mkt_x2) * 100.0, 1) if mkt_x2 else None
             ev_x2 = lambda g: str(g.get("result", "")).upper() in ("W", "D")
-            rec_list = self._build_recent_history(a_rec, ev_x2)
+            rec_list = self._build_recent_history(a_rec, ev_x2, stat_label_fn=_res_stat_lbl)
             dots = [1 if m["hit"] else 0 for m in rec_list] if len(rec_list) >= 3 else (self._form_dots_for_side(away_form, "unbeaten") or self._prob_to_trend_dots(p_x2, seed + 3))
             score = min(86, int(round(p_x2 * 100)) + (3 if sum(dots) >= 4 else 0))
             pk = self._attach_evidence(
@@ -548,8 +793,91 @@ class PicksRecommendationEngine:
                 edge,
                 rec_list,
             )
+            pk["team_comparison"] = self._build_team_comparison(
+                home_short, away_short, "Visita o Empate (X2)", h_rec, a_rec,
+                home_eval=lambda g: str(g.get("result", "")).upper() in ("L", "D"), away_eval=ev_x2,
+                stat_label_fn=_res_stat_lbl,
+                home_condition="No ganó",
+                away_condition="Ganó o empató",
+            )
             outcome_options.append(_apply_multi_engine(self._enrich_pick_value(pk, a_rec, h2h_matches, ev_x2)))
 
+        # 1b. Draw No Bet (Resultado sin empate) when there is a clear favorite with real draw risk
+        p_sum_12 = max(1e-6, p1 + p2)
+        p_dnb_h = round(min(0.94, p1 / p_sum_12), 4)
+        p_dnb_a = round(min(0.94, p2 / p_sum_12), 4)
+        ev_dnb_win = lambda g: None if str(g.get("result", "")).upper() == "D" else (str(g.get("result", "")).upper() == "W")
+        ev_dnb_loss = lambda g: None if str(g.get("result", "")).upper() == "D" else (str(g.get("result", "")).upper() == "L")
+        _dnb_stat_lbl = lambda g: (
+            f"Empató {g.get('score') or ''} (reembolso)".strip()
+            if str(g.get("result", "")).upper() == "D"
+            else _res_stat_lbl(g)
+        )
+        if p_dnb_h >= 0.62 and (px >= 0.24 or p1 < 0.62):
+            rec_list = self._build_recent_history(h_rec, ev_dnb_win, stat_label_fn=_dnb_stat_lbl)
+            real_dnb = [1 if m["hit"] else 0 for m in rec_list if m["hit"] is not None]
+            dots = real_dnb if len(real_dnb) >= 3 else self._prob_to_trend_dots(p_dnb_h, seed + 16)
+            sc = min(90, int(round(p_dnb_h * 108)))
+            pk = self._attach_evidence(
+                {
+                    "id": "outcome_dnb_home",
+                    "category": "Resultado",
+                    "market_label": "Resultado Final",
+                    "selection": f"Victoria {home_short}",
+                    "probability": p_dnb_h,
+                    "probability_pct": f"{p_dnb_h * 100:.1f}%",
+                    "fair_odd": self._fair_odd(p_dnb_h),
+                    "confidence_score": sc,
+                    "confidence_label": self._confidence_tier(sc),
+                    "is_official": p_dnb_h >= 0.68,
+                    "rationale": f"Favorito local con ventaja proyectada ({xg_h:.2f} vs {xg_a:.2f} goles esp.).",
+                },
+                dots,
+                [f"Goles esp. {xg_h:.2f} vs {xg_a:.2f}", "Empate reembolsa"],
+                recent_matches=rec_list,
+            )
+            pk["team_comparison"] = self._build_team_comparison(
+                home_short, away_short, f"Victoria {home_short}", h_rec, a_rec,
+                home_eval=ev_dnb_win, away_eval=ev_dnb_loss,
+                stat_label_fn=_dnb_stat_lbl,
+                home_condition="Ganó",
+                away_condition="Perdió",
+            )
+            outcome_options.append(_apply_multi_engine(self._enrich_pick_value(pk, h_rec, h2h_matches, ev_dnb_win)))
+        elif p_dnb_a >= 0.62 and (px >= 0.24 or p2 < 0.62):
+            rec_list = self._build_recent_history(a_rec, ev_dnb_win, stat_label_fn=_dnb_stat_lbl)
+            real_dnb = [1 if m["hit"] else 0 for m in rec_list if m["hit"] is not None]
+            dots = real_dnb if len(real_dnb) >= 3 else self._prob_to_trend_dots(p_dnb_a, seed + 17)
+            sc = min(90, int(round(p_dnb_a * 108)))
+            pk = self._attach_evidence(
+                {
+                    "id": "outcome_dnb_away",
+                    "category": "Resultado",
+                    "market_label": "Resultado Final",
+                    "selection": f"Victoria {away_short}",
+                    "probability": p_dnb_a,
+                    "probability_pct": f"{p_dnb_a * 100:.1f}%",
+                    "fair_odd": self._fair_odd(p_dnb_a),
+                    "confidence_score": sc,
+                    "confidence_label": self._confidence_tier(sc),
+                    "is_official": p_dnb_a >= 0.68,
+                    "rationale": f"Favorito visitante con ventaja proyectada ({xg_a:.2f} vs {xg_h:.2f} goles esp.).",
+                },
+                dots,
+                [f"Goles esp. {xg_a:.2f} vs {xg_h:.2f}", "Empate reembolsa"],
+                recent_matches=rec_list,
+            )
+            pk["team_comparison"] = self._build_team_comparison(
+                home_short, away_short, f"Victoria {away_short}", h_rec, a_rec,
+                home_eval=ev_dnb_loss, away_eval=ev_dnb_win,
+                stat_label_fn=_dnb_stat_lbl,
+                home_condition="Perdió",
+                away_condition="Ganó",
+            )
+            outcome_options.append(_apply_multi_engine(self._enrich_pick_value(pk, a_rec, h2h_matches, ev_dnb_win)))
+
+        if live_progression is not None:
+            outcome_options = [o for o in outcome_options if is_live_pick_valid(o, live_progression)]
         best_outcome = self._select_best_by_value(outcome_options)
         if best_outcome:
             candidates.append(best_outcome)
@@ -586,15 +914,18 @@ class PicksRecommendationEngine:
         h2h_contradicts_high = has_h2h and h2h_n >= 2 and h2h_avg_g < 2.25
         strong_35_backing = (xg_tot >= 3.40) or (high_4plus_rate is not None and high_4plus_rate >= 0.50)
 
-        def _goals_ev(pred_fn):
-            rec_list = self._build_recent_history(goals_source, pred_fn)
+        def _goals_ev(pred_fn, stat_fn=None):
+            rec_list = self._build_recent_history(goals_source, pred_fn, stat_label_fn=stat_fn)
             return rec_list, ([1 if m["hit"] else 0 for m in rec_list] if len(rec_list) >= 3 else None)
+
+        _goal_stat_lbl = lambda g: f"{int(g.get('home_goals') or 0) + int(g.get('away_goals') or 0)} goles ({g.get('score') or f'{int(g.get('home_goals') or 0)}-{int(g.get('away_goals') or 0)}'})"
+        _btts_stat_lbl = lambda g: f"{'Ambos marcaron' if (int(g.get('home_goals') or 0) > 0 and int(g.get('away_goals') or 0) > 0) else 'Sin BTTS'} ({g.get('score') or f'{int(g.get('home_goals') or 0)}-{int(g.get('away_goals') or 0)}'})"
 
         if 0.56 <= p_o25 <= 0.94:
             mkt_o25 = mkt.get("over_2_5")
             edge = round((p_o25 - float(mkt_o25)) * 100.0, 1) if mkt_o25 else None
             if edge is None or edge >= -4.5:
-                rec_list, real_dots = _goals_ev(ev_o25)
+                rec_list, real_dots = _goals_ev(ev_o25, _goal_stat_lbl)
                 dots = real_dots or self._prob_to_trend_dots(p_o25, seed + 4)
                 h2h_bonus = 4 if (has_h2h and h2h_n >= 2 and h2h_avg_g >= 2.75) else 0
                 edge_bonus = int(round(max(-3.0, min(6.0, edge)))) if edge is not None else 0
@@ -613,6 +944,7 @@ class PicksRecommendationEngine:
                         "confidence_label": self._confidence_tier(sc),
                         "is_official": p_o25 >= 0.68 and (edge is None or edge >= -3.0),
                         "rationale": f"Ritmo ofensivo proyectado de {xg_tot:.2f} goles esperados.",
+                        "team_comparison": self._build_team_comparison(home_short, away_short, "Más de 2.5 Goles", h_rec, a_rec, ev_o25, stat_label_fn=_goal_stat_lbl),
                     },
                     dots,
                     tags,
@@ -622,7 +954,7 @@ class PicksRecommendationEngine:
                 goal_options.append(_apply_multi_engine(self._enrich_pick_value(pk, recent_pool, h2h_matches, ev_o25)))
 
         if (0.50 <= p_o35 <= 0.90) or (0.42 <= p_o35 <= 0.90 and (strong_35_backing or xg_tot >= 3.25) and not h2h_contradicts_high):
-            rec_list, real_dots = _goals_ev(ev_o35)
+            rec_list, real_dots = _goals_ev(ev_o35, _goal_stat_lbl)
             dots = real_dots or self._prob_to_trend_dots(p_o35, seed + 5)
             sc = min(91, int(round(p_o35 * 112)))
             tags = [f"Total proy: {xg_tot:.2f} xG", "Alta producción en ambas áreas"]
@@ -641,6 +973,7 @@ class PicksRecommendationEngine:
                     "confidence_label": self._confidence_tier(sc),
                     "is_official": p_o35 >= 0.70,
                     "rationale": f"Partido abierto con {xg_tot:.2f} xG combinados y respaldo de ritmo alto.",
+                    "team_comparison": self._build_team_comparison(home_short, away_short, "Más de 3.5 Goles", h_rec, a_rec, ev_o35, stat_label_fn=_goal_stat_lbl),
                 },
                 dots,
                 tags,
@@ -652,7 +985,7 @@ class PicksRecommendationEngine:
             mkt_u25 = mkt.get("under_2_5")
             edge = round((p_u25 - float(mkt_u25)) * 100.0, 1) if mkt_u25 else None
             if edge is None or edge >= -4.5:
-                rec_list, real_dots = _goals_ev(ev_u25)
+                rec_list, real_dots = _goals_ev(ev_u25, _goal_stat_lbl)
                 dots = real_dots or self._prob_to_trend_dots(p_u25, seed + 6)
                 h2h_bonus = 4 if (has_h2h and h2h_n >= 2 and h2h_avg_g <= 2.30) else 0
                 edge_bonus = int(round(max(-3.0, min(6.0, edge)))) if edge is not None else 0
@@ -671,6 +1004,7 @@ class PicksRecommendationEngine:
                         "confidence_label": self._confidence_tier(sc),
                         "is_official": p_u25 >= 0.68 and (edge is None or edge >= -3.0),
                         "rationale": f"Ritmo contenido con {xg_tot:.2f} xG totales proyectados.",
+                        "team_comparison": self._build_team_comparison(home_short, away_short, "Menos de 2.5 Goles", h_rec, a_rec, ev_u25, stat_label_fn=_goal_stat_lbl),
                     },
                     dots,
                     tags,
@@ -680,7 +1014,7 @@ class PicksRecommendationEngine:
                 goal_options.append(_apply_multi_engine(self._enrich_pick_value(pk, recent_pool, h2h_matches, ev_u25)))
 
         if 0.72 <= p_o15 <= 0.94 and not escalate_over_15:
-            rec_list, real_dots = _goals_ev(ev_o15)
+            rec_list, real_dots = _goals_ev(ev_o15, _goal_stat_lbl)
             dots = real_dots or self._prob_to_trend_dots(p_o15, seed + 14)
             sc = min(92, int(round(p_o15 * 105)))
             pk = self._attach_evidence(
@@ -696,6 +1030,7 @@ class PicksRecommendationEngine:
                     "confidence_label": self._confidence_tier(sc),
                     "is_official": p_o15 >= 0.74,
                     "rationale": f"Base sólida de ocasiones con {xg_tot:.2f} xG combinados.",
+                    "team_comparison": self._build_team_comparison(home_short, away_short, "Más de 1.5 Goles", h_rec, a_rec, ev_o15, stat_label_fn=_goal_stat_lbl),
                 },
                 dots,
                 [f"Total proy: {xg_tot:.2f} xG", f"{home_short} {xg_h:.2f} + {away_short} {xg_a:.2f}"],
@@ -703,7 +1038,7 @@ class PicksRecommendationEngine:
             )
             goal_options.append(_apply_multi_engine(self._enrich_pick_value(pk, recent_pool, h2h_matches, ev_o15)))
         if 0.72 <= p_u35 <= 0.94:
-            rec_list, real_dots = _goals_ev(ev_u35)
+            rec_list, real_dots = _goals_ev(ev_u35, _goal_stat_lbl)
             dots = real_dots or self._prob_to_trend_dots(p_u35, seed + 15)
             sc = min(91, int(round(p_u35 * 104)))
             pk = self._attach_evidence(
@@ -719,6 +1054,7 @@ class PicksRecommendationEngine:
                     "confidence_label": self._confidence_tier(sc),
                     "is_official": p_u35 >= 0.74,
                     "rationale": f"Margen amplio bajo control táctico ({xg_tot:.2f} xG totales).",
+                    "team_comparison": self._build_team_comparison(home_short, away_short, "Menos de 3.5 Goles", h_rec, a_rec, ev_u35, stat_label_fn=_goal_stat_lbl),
                 },
                 dots,
                 [f"Total proy: {xg_tot:.2f} xG", "Rango controlado (<4 goles)"],
@@ -727,7 +1063,7 @@ class PicksRecommendationEngine:
             goal_options.append(_apply_multi_engine(self._enrich_pick_value(pk, recent_pool, h2h_matches, ev_u35)))
 
         if 0.58 <= p_btts_y <= 0.92:
-            rec_list, real_dots = _goals_ev(ev_btts_y)
+            rec_list, real_dots = _goals_ev(ev_btts_y, _btts_stat_lbl)
             dots = real_dots or self._prob_to_trend_dots(p_btts_y, seed + 7)
             sc = min(90, int(round(p_btts_y * 110)))
             pk = self._attach_evidence(
@@ -743,6 +1079,7 @@ class PicksRecommendationEngine:
                     "confidence_label": self._confidence_tier(sc),
                     "is_official": p_btts_y >= 0.69,
                     "rationale": f"Llegada clara en ambas áreas ({xg_h:.2f} y {xg_a:.2f} xG).",
+                    "team_comparison": self._build_team_comparison(home_short, away_short, "Ambos Marcan: Sí", h_rec, a_rec, ev_btts_y, stat_label_fn=_btts_stat_lbl),
                 },
                 dots,
                 [f"{home_short} {xg_h:.2f} xG", f"{away_short} {xg_a:.2f} xG"],
@@ -750,7 +1087,7 @@ class PicksRecommendationEngine:
             )
             goal_options.append(_apply_multi_engine(self._enrich_pick_value(pk, recent_pool, h2h_matches, ev_btts_y)))
         elif 0.58 <= p_btts_n <= 0.92:
-            rec_list, real_dots = _goals_ev(ev_btts_n)
+            rec_list, real_dots = _goals_ev(ev_btts_n, _btts_stat_lbl)
             dots = real_dots or self._prob_to_trend_dots(p_btts_n, seed + 8)
             sc = min(89, int(round(p_btts_n * 109)))
             pk = self._attach_evidence(
@@ -766,6 +1103,7 @@ class PicksRecommendationEngine:
                     "confidence_label": self._confidence_tier(sc),
                     "is_official": p_btts_n >= 0.69,
                     "rationale": f"Baja proyección de gol para al menos un rival ({xg_h:.2f} vs {xg_a:.2f} xG).",
+                    "team_comparison": self._build_team_comparison(home_short, away_short, "Ambos Marcan: No", h_rec, a_rec, ev_btts_n, stat_label_fn=_btts_stat_lbl),
                 },
                 dots,
                 [f"xG: {xg_h:.2f} vs {xg_a:.2f}", "Control defensivo"],
@@ -773,7 +1111,14 @@ class PicksRecommendationEngine:
             )
             goal_options.append(_apply_multi_engine(self._enrich_pick_value(pk, recent_pool, h2h_matches, ev_btts_n)))
 
-        best_goal_pick = self._select_best_by_value(goal_options)
+        goal_escalation = {
+            "goals_o15": ["goals_o25", "goals_o35"],
+            "goals_o25": ["goals_o35"] if xg_tot >= 3.25 else [],
+            "goals_u35": ["goals_u25"],
+        }
+        if live_progression is not None:
+            goal_options = [o for o in goal_options if is_live_pick_valid(o, live_progression)]
+        best_goal_pick = self._select_optimal_line(goal_options, escalation_steps=goal_escalation)
         if best_goal_pick:
             candidates.append(best_goal_pick)
 
@@ -786,19 +1131,38 @@ class PicksRecommendationEngine:
             fh_tot_xg = float(fh_xg.get("total", xg_tot * 0.44))
             ht_options: List[Dict[str, Any]] = []
 
+            ev_ht_o05 = lambda g: None if g.get("ht_goals") is None else int(g["ht_goals"]) > 0
+            ev_ht_o15 = lambda g: None if g.get("ht_goals") is None else int(g["ht_goals"]) > 1
+            ev_ht_u15 = lambda g: None if g.get("ht_goals") is None else int(g["ht_goals"]) < 2
+            ev_ht_unbeaten = lambda g: None if g.get("ht_team_goals") is None or g.get("ht_opp_goals") is None else int(g["ht_team_goals"]) >= int(g["ht_opp_goals"])
+            ev_ht_not_win = lambda g: None if g.get("ht_team_goals") is None or g.get("ht_opp_goals") is None else int(g["ht_team_goals"]) <= int(g["ht_opp_goals"])
+            ev_ht_win = lambda g: None if g.get("ht_team_goals") is None or g.get("ht_opp_goals") is None else int(g["ht_team_goals"]) > int(g["ht_opp_goals"])
+            ev_ht_loss = lambda g: None if g.get("ht_team_goals") is None or g.get("ht_opp_goals") is None else int(g["ht_team_goals"]) < int(g["ht_opp_goals"])
+            _ht_stat_lbl = lambda g: (f"1T: {int(g['ht_goals'])} goles" if g.get("ht_goals") is not None else "Sin dato 1T")
+            _ht_score_lbl = lambda g: (
+                f"1T: {g.get('ht_score') or (str(int(g['ht_team_goals'])) + '-' + str(int(g['ht_opp_goals'])))}"
+                if g.get("ht_team_goals") is not None and g.get("ht_opp_goals") is not None
+                else "Sin dato 1T"
+            )
+
             ht_specs = [
-                ("ht_goals_o05", "1T Más de 0.5 Goles", "Goles 1T", _cal("1er Tiempo", float(fh_gm.get("over_0_5", 0.0))), recent_pool, ev_o15, f"Ritmo 1T de {fh_tot_xg:.2f} goles esp."),
-                ("ht_goals_u15", "1T Menos de 1.5 Goles", "Goles 1T", _cal("1er Tiempo", float(fh_gm.get("under_1_5", 0.0))), recent_pool, ev_u25, f"Inicio cerrado con {fh_tot_xg:.2f} goles esp. en 1T."),
-                ("ht_outcome_1x", f"1T {home_short} o Empate (1X)", "1er Tiempo", _cal("1er Tiempo", float(fh_1x2.get("double_chance_1x", 0.0))), h_rec, lambda g: str(g.get("result", "")).upper() in ("W", "D"), f"Solidez local en primeros 45' (Elo {int(elo_home)})."),
-                ("ht_outcome_x2", f"1T {away_short} o Empate (X2)", "1er Tiempo", _cal("1er Tiempo", float(fh_1x2.get("double_chance_x2", 0.0))), a_rec, lambda g: str(g.get("result", "")).upper() in ("W", "D"), f"Resistencia visitante en 1T (Elo {int(elo_away)})."),
-                ("ht_outcome_home", f"1T Gana {home_short}", "1er Tiempo", _cal("1er Tiempo", float(fh_1x2.get("home_win", 0.0))), h_rec, lambda g: str(g.get("result", "")).upper() == "W", f"Arranque dominante local ({fh_xg.get('home', 0):.2f} goles 1T)."),
-                ("ht_outcome_away", f"1T Gana {away_short}", "1er Tiempo", _cal("1er Tiempo", float(fh_1x2.get("away_win", 0.0))), a_rec, lambda g: str(g.get("result", "")).upper() == "W", f"Arranque dominante visitante ({fh_xg.get('away', 0):.2f} goles 1T)."),
+                ("ht_goals_o05", "1T Más de 0.5 Goles", "Goles 1T", _cal("1er Tiempo", float(fh_gm.get("over_0_5", 0.0))), recent_pool, ev_ht_o05, ev_ht_o05, None, None, f"Ritmo 1T de {fh_tot_xg:.2f} goles esp.", _ht_stat_lbl),
+                ("ht_goals_o15", "1T Más de 1.5 Goles", "Goles 1T", _cal("1er Tiempo", float(fh_gm.get("over_1_5", 0.0))), recent_pool, ev_ht_o15, ev_ht_o15, None, None, f"Arranque ofensivo con {fh_tot_xg:.2f} goles esp. en 1T.", _ht_stat_lbl),
+                ("ht_goals_u15", "1T Menos de 1.5 Goles", "Goles 1T", _cal("1er Tiempo", float(fh_gm.get("under_1_5", 0.0))), recent_pool, ev_ht_u15, ev_ht_u15, None, None, f"Inicio cerrado con {fh_tot_xg:.2f} goles esp. en 1T.", _ht_stat_lbl),
+                ("ht_outcome_1x", f"1T {home_short} o Empate (1X)", "1er Tiempo", _cal("1er Tiempo", float(fh_1x2.get("double_chance_1x", 0.0))), h_rec, ev_ht_unbeaten, ev_ht_not_win, "Ganó o empató 1T", "No ganó 1T", f"Solidez local en primeros 45' (Elo {int(elo_home)}).", _ht_score_lbl),
+                ("ht_outcome_x2", f"1T {away_short} o Empate (X2)", "1er Tiempo", _cal("1er Tiempo", float(fh_1x2.get("double_chance_x2", 0.0))), a_rec, ev_ht_not_win, ev_ht_unbeaten, "No ganó 1T", "Ganó o empató 1T", f"Resistencia visitante en 1T (Elo {int(elo_away)}).", _ht_score_lbl),
+                ("ht_outcome_home", f"1T Victoria {home_short}", "1er Tiempo", _cal("1er Tiempo", float(fh_1x2.get("home_win", 0.0))), h_rec, ev_ht_win, ev_ht_loss, "Ganó 1T", "Perdió 1T", f"Arranque dominante local ({fh_xg.get('home', 0):.2f} goles 1T).", _ht_score_lbl),
+                ("ht_outcome_away", f"1T Victoria {away_short}", "1er Tiempo", _cal("1er Tiempo", float(fh_1x2.get("away_win", 0.0))), a_rec, ev_ht_loss, ev_ht_win, "Perdió 1T", "Ganó 1T", f"Arranque dominante visitante ({fh_xg.get('away', 0):.2f} goles 1T).", _ht_score_lbl),
             ]
-            for idx_ht, (hid, hsel, hmkt, hp, hsrc, hev, hrat) in enumerate(ht_specs):
+            for idx_ht, (hid, hsel, hmkt, hp, hsrc, hev_h, hev_a, h_cond, a_cond, hrat, h_stat_fn) in enumerate(ht_specs):
                 if not (0.45 <= hp <= 0.94):
                     continue
-                rec_list = self._build_recent_history(hsrc, hev)
-                dots = [1 if m["hit"] else 0 for m in rec_list] if len(rec_list) >= 3 else self._prob_to_trend_dots(hp, seed + 20 + idx_ht)
+                primary_ev = hev_a if hid in ("ht_outcome_x2", "ht_outcome_away") else hev_h
+                rec_list = self._build_recent_history(hsrc, primary_ev, stat_label_fn=h_stat_fn)
+                real_hits = [1 if m["hit"] else 0 for m in rec_list if m["hit"] is not None]
+                if len(real_hits) < 3:
+                    continue
+                dots = real_hits
                 sc = min(90, int(round(hp * 108)))
                 pk = self._attach_evidence(
                     {
@@ -813,14 +1177,31 @@ class PicksRecommendationEngine:
                         "confidence_label": self._confidence_tier(sc),
                         "is_official": False,
                         "rationale": hrat,
+                        "team_comparison": self._build_team_comparison(
+                            home_short,
+                            away_short,
+                            hsel,
+                            h_rec,
+                            a_rec,
+                            home_eval=hev_h,
+                            away_eval=hev_a,
+                            stat_label_fn=h_stat_fn,
+                            home_condition=h_cond,
+                            away_condition=a_cond,
+                        ),
                     },
                     dots,
                     [f"1T {fh_tot_xg:.2f} goles esp.", f"{sum(dots)}/{len(dots)} tendencia"],
                     recent_matches=rec_list,
                 )
-                ht_options.append(_apply_multi_engine(self._enrich_pick_value(pk, hsrc, h2h_matches, hev)))
+                ht_options.append(_apply_multi_engine(self._enrich_pick_value(pk, hsrc, h2h_matches, primary_ev)))
 
-            best_ht = self._select_best_by_value(ht_options)
+            ht_escalation = {
+                "ht_goals_o05": ["ht_goals_o15"] if fh_tot_xg >= 1.55 else [],
+            }
+            if live_progression is not None:
+                ht_options = [o for o in ht_options if is_live_pick_valid(o, live_progression)]
+            best_ht = self._select_optimal_line(ht_options, escalation_steps=ht_escalation)
             if best_ht:
                 candidates.append(best_ht)
 
@@ -834,14 +1215,14 @@ class PicksRecommendationEngine:
                 ("under", "under_prob", "Menos de"),
             ):
                 pr = _cal("Córners", float(line_obj[p_key]))
-                if 0.55 <= pr <= 0.82:
+                if 0.48 <= pr <= 0.82:
                     c_eval = lambda g, s=side, l=float(ln): (
                         None if g.get("corners") is None else (float(g["corners"]) > l if s == "over" else float(g["corners"]) < l)
                     )
                     c_rec = self._build_recent_history(
                         combined_rec,
                         evaluator=c_eval,
-                        stat_label_fn=lambda g: (f"{int(g['corners'])} córners" if g.get("corners") is not None else None),
+                        stat_label_fn=lambda g: (f"{int(g['corners'])} córners" if g.get("corners") is not None else "Sin dato"),
                     )
                     real_hits = [1 if m["hit"] else 0 for m in c_rec if m["hit"] is not None]
                     dots = real_hits if len(real_hits) >= 3 else self._prob_to_trend_dots(pr, seed + 9)
@@ -859,13 +1240,31 @@ class PicksRecommendationEngine:
                             "confidence_label": self._confidence_tier(sc),
                             "is_official": pr >= 0.71,
                             "rationale": f"Media combinada de {c_tot:.1f} córners ({corners['expected']['home']} + {corners['expected']['away']}).",
+                            "team_comparison": self._build_team_comparison(
+                                home_short,
+                                away_short,
+                                f"{label_prefix} {ln} Córners",
+                                h_rec,
+                                a_rec,
+                                c_eval,
+                                stat_label_fn=lambda g: (f"{int(g['corners'])} córners" if g.get("corners") is not None else "Sin dato"),
+                            ),
                         },
                         dots,
                         [f"Media proy: {c_tot:.1f}", f"{home_short} {corners['expected']['home']} + {away_short} {corners['expected']['away']}"],
                         recent_matches=c_rec,
                     )
-                    corner_options.append(self._enrich_pick_value(pk, recent_pool, h2h_matches, c_eval))
-        best_corner_pick = self._select_best_by_value(corner_options)
+                    corner_options.append(_apply_multi_engine(self._enrich_pick_value(pk, recent_pool, h2h_matches, c_eval)))
+        c_overs = [o["id"] for o in sorted([x for x in corner_options if "_over_" in x["id"]], key=lambda x: float(x["id"].split("_")[-1]))]
+        c_unders = [o["id"] for o in sorted([x for x in corner_options if "_under_" in x["id"]], key=lambda x: float(x["id"].split("_")[-1]), reverse=True)]
+        c_steps: Dict[str, List[str]] = {}
+        for idx_c, cid in enumerate(c_overs):
+            c_steps[cid] = c_overs[idx_c + 1 :]
+        for idx_c, cid in enumerate(c_unders):
+            c_steps[cid] = c_unders[idx_c + 1 :]
+        if live_progression is not None:
+            corner_options = [o for o in corner_options if is_live_pick_valid(o, live_progression)]
+        best_corner_pick = self._select_optimal_line(corner_options, escalation_steps=c_steps)
         if best_corner_pick:
             candidates.append(best_corner_pick)
 
@@ -881,14 +1280,14 @@ class PicksRecommendationEngine:
                 ("under", "under_prob", "Menos de"),
             ):
                 pr = _cal("Tarjetas", float(line_obj[p_key]))
-                if 0.55 <= pr <= 0.82:
+                if 0.48 <= pr <= 0.82:
                     k_eval = lambda g, s=side, l=float(ln): (
                         None if g.get("cards") is None else (float(g["cards"]) > l if s == "over" else float(g["cards"]) < l)
                     )
                     k_rec = self._build_recent_history(
                         combined_rec,
                         evaluator=k_eval,
-                        stat_label_fn=lambda g: (f"{int(g['cards'])} tarj." if g.get("cards") is not None else None),
+                        stat_label_fn=lambda g: (f"{int(g['cards'])} tarjetas" if g.get("cards") is not None else "Sin dato"),
                     )
                     real_hits = [1 if m["hit"] else 0 for m in k_rec if m["hit"] is not None]
                     dots = real_hits if len(real_hits) >= 3 else self._prob_to_trend_dots(pr, seed + 10)
@@ -907,13 +1306,31 @@ class PicksRecommendationEngine:
                             "confidence_label": self._confidence_tier(sc),
                             "is_official": ref_confirmed and pr >= 0.70,
                             "rationale": f"Proyección disciplinaria de {y_tot:.2f} tarjetas totales.",
+                            "team_comparison": self._build_team_comparison(
+                                home_short,
+                                away_short,
+                                f"{label_prefix} {ln} Tarjetas",
+                                h_rec,
+                                a_rec,
+                                k_eval,
+                                stat_label_fn=lambda g: (f"{int(g['cards'])} tarjetas" if g.get("cards") is not None else "Sin dato"),
+                            ),
                         },
                         dots,
                         [f"Proyección: {y_tot:.1f} tarj.", ref_tag],
                         recent_matches=k_rec,
                     )
-                    card_options.append(self._enrich_pick_value(pk, recent_pool, h2h_matches, k_eval))
-        best_card_pick = self._select_best_by_value(card_options)
+                    card_options.append(_apply_multi_engine(self._enrich_pick_value(pk, recent_pool, h2h_matches, k_eval)))
+        k_overs = [o["id"] for o in sorted([x for x in card_options if "_over_" in x["id"]], key=lambda x: float(x["id"].split("_")[-1]))]
+        k_unders = [o["id"] for o in sorted([x for x in card_options if "_under_" in x["id"]], key=lambda x: float(x["id"].split("_")[-1]), reverse=True)]
+        k_steps: Dict[str, List[str]] = {}
+        for idx_k, kid in enumerate(k_overs):
+            k_steps[kid] = k_overs[idx_k + 1 :]
+        for idx_k, kid in enumerate(k_unders):
+            k_steps[kid] = k_unders[idx_k + 1 :]
+        if live_progression is not None:
+            card_options = [o for o in card_options if is_live_pick_valid(o, live_progression)]
+        best_card_pick = self._select_optimal_line(card_options, escalation_steps=k_steps)
         if best_card_pick:
             candidates.append(best_card_pick)
 
@@ -937,7 +1354,7 @@ class PicksRecommendationEngine:
                     p_team_rec or combined_rec,
                     evaluator=sot1_eval,
                     stat_label_fn=lambda g, pid=sh_pid: (
-                        f"{int(g['players'][pid].get('sot', 0))} a puerta" if pid in (g.get("players") or {}) else None
+                        f"{int(g['players'][pid].get('sot', 0))} TAP" if pid in (g.get("players") or {}) else "Sin dato"
                     ),
                 )
                 real_hits = [1 if m["hit"] else 0 for m in p_rec_list if m["hit"] is not None]
@@ -956,6 +1373,17 @@ class PicksRecommendationEngine:
                         "confidence_label": self._confidence_tier(sc, is_prop=True),
                         "is_official": p_sot1 >= 0.76 and exp_mins >= 70,
                         "rationale": f"Volumen constante de {exp_sot:.2f} tiros a puerta por partido.",
+                        "team_comparison": self._build_team_comparison(
+                            home_short,
+                            away_short,
+                            f"{sh0['name']} 1+ a Puerta",
+                            h_rec if sh0.get("short_team") == home_short else [],
+                            a_rec if sh0.get("short_team") != home_short else [],
+                            sot1_eval,
+                            stat_label_fn=lambda g, pid=sh_pid: (
+                                f"{int(g['players'][pid].get('sot', 0))} TAP" if pid in (g.get("players") or {}) else "Sin dato"
+                            ),
+                        ),
                     },
                     dots,
                     [f"{exp_sot:.2f} a puerta/p", f"{sh0['shooting']['expected_shots']} tiros totales"],
@@ -970,7 +1398,7 @@ class PicksRecommendationEngine:
                     p_team_rec or combined_rec,
                     evaluator=sot2_eval,
                     stat_label_fn=lambda g, pid=sh_pid: (
-                        f"{int(g['players'][pid].get('sot', 0))} a puerta" if pid in (g.get("players") or {}) else None
+                        f"{int(g['players'][pid].get('sot', 0))} TAP" if pid in (g.get("players") or {}) else "Sin dato"
                     ),
                 )
                 real_hits = [1 if m["hit"] else 0 for m in p_rec_list if m["hit"] is not None]
@@ -989,6 +1417,17 @@ class PicksRecommendationEngine:
                         "confidence_label": self._confidence_tier(sc, is_prop=True),
                         "is_official": False,
                         "rationale": f"Líder de remates con {exp_sot:.2f} tiros a puerta esperados ({sh0['short_team']}).",
+                        "team_comparison": self._build_team_comparison(
+                            home_short,
+                            away_short,
+                            f"{sh0['name']} 2+ a Puerta",
+                            h_rec if sh0.get("short_team") == home_short else [],
+                            a_rec if sh0.get("short_team") != home_short else [],
+                            sot2_eval,
+                            stat_label_fn=lambda g, pid=sh_pid: (
+                                f"{int(g['players'][pid].get('sot', 0))} TAP" if pid in (g.get("players") or {}) else "Sin dato"
+                            ),
+                        ),
                     },
                     dots,
                     [f"{exp_sot:.2f} a puerta/p", f"{exp_mins}' esperados"],
@@ -1010,7 +1449,7 @@ class PicksRecommendationEngine:
                     g_team_rec or combined_rec,
                     evaluator=goal_eval,
                     stat_label_fn=lambda g, pid=g_pid: (
-                        f"{int(g['players'][pid].get('goals', 0))} gol" if pid in (g.get("players") or {}) else None
+                        f"{int(g['players'][pid].get('goals', 0))} gol" if pid in (g.get("players") or {}) else "Sin dato"
                     ),
                 )
                 real_hits = [1 if m["hit"] else 0 for m in g_rec_list if m["hit"] is not None]
@@ -1029,6 +1468,17 @@ class PicksRecommendationEngine:
                         "confidence_label": self._confidence_tier(sc, is_prop=True),
                         "is_official": False,
                         "rationale": f"Referencia de área con {g0['goalscoring']['xg']} xG individual.",
+                        "team_comparison": self._build_team_comparison(
+                            home_short,
+                            away_short,
+                            f"{g0['name']} Marca Gol",
+                            h_rec if g0.get("short_team") == home_short else [],
+                            a_rec if g0.get("short_team") != home_short else [],
+                            goal_eval,
+                            stat_label_fn=lambda g, pid=g_pid: (
+                                f"{int(g['players'][pid].get('goals', 0))} gol" if pid in (g.get("players") or {}) else "Sin dato"
+                            ),
+                        ),
                     },
                     dots,
                     [f"{g0['goalscoring']['xg']} xG individual", pen_txt],
@@ -1041,10 +1491,28 @@ class PicksRecommendationEngine:
             c if "confluence_score" in c else _apply_multi_engine(c)
             for c in candidates
         ]
+        if live_progression is not None:
+            candidates = [c for c in candidates if is_live_pick_valid(c, live_progression)]
 
-        # Quality-over-Quantity Confluence Filter: prioritize multi-engine confluence & official picks
+        def _market_priority_tier(c: Dict[str, Any]) -> int:
+            cat_c = c.get("category")
+            odd_c = float(c.get("fair_odd") or 9.0)
+            conf_c = float(c.get("confluence_score", 0.0))
+            edge_c = c.get("edge_pct")
+            if cat_c in ("Resultado", "Goles", "Córners", "Tarjetas"):
+                if odd_c >= 1.42 or (c.get("is_official") and conf_c >= 78.0):
+                    return 2
+                return 1
+            if cat_c == "1er Tiempo" and odd_c >= 1.55 and (
+                conf_c >= 76.0 or (edge_c is not None and float(edge_c) >= 3.5)
+            ):
+                return 2
+            return 0
+
+        # Quality-over-Quantity Confluence Filter: prioritize full-match markets & multi-engine confluence
         candidates.sort(
             key=lambda c: (
+                _market_priority_tier(c),
                 1 if c.get("is_official") else 0,
                 float(c.get("confluence_score", 0.0)),
                 1 if (c.get("edge_pct") is not None and c["edge_pct"] >= 2.0) else 0,
@@ -1061,12 +1529,155 @@ class PicksRecommendationEngine:
 
         selected: List[Dict[str, Any]] = []
         seen_categories = set()
-        for item in pool:
-            if item["category"] not in seen_categories and len(selected) < 3:
-                selected.append(item)
-                seen_categories.add(item["category"])
+        if pool:
+            selected.append(pool[0])
+            seen_categories.add(pool[0]["category"])
+            primary_id = str(pool[0].get("id") or "")
+            remaining = [c for c in pool[1:] if c["category"] not in seen_categories]
+            remaining.sort(
+                key=lambda c: (
+                    _market_priority_tier(c),
+                    1 if c.get("is_official") else 0,
+                    float(c.get("confluence_score", 0.0)) - (5.0 if are_picks_redundant(primary_id, str(c.get("id") or "")) else 0.0),
+                    1 if (c.get("edge_pct") is not None and c["edge_pct"] >= 2.0) else 0,
+                    float(c.get("value_score", 0.0)),
+                    int(c["confidence_score"]),
+                ),
+                reverse=True,
+            )
+            for item in remaining:
+                if item["category"] not in seen_categories and len(selected) < 3:
+                    selected.append(item)
+                    seen_categories.add(item["category"])
 
         if not selected and candidates:
             selected.append(candidates[0])
+
+        # Para momios < 1.42 (-240 o más negativos), ofrecer una alternativa con mejor cuota (>= 1.42)
+        for item in selected:
+            if float(item.get("fair_odd") or 9.0) < 1.42 and "value_alternative" not in item:
+                alt_pool = [
+                    c for c in candidates
+                    if c.get("id") != item.get("id")
+                    and float(c.get("fair_odd") or 0.0) >= 1.42
+                    and float(c.get("probability") or 0.0) >= 0.48
+                ]
+                if alt_pool:
+                    alt_pool.sort(
+                        key=lambda c: (
+                            1 if c.get("category") in ("Resultado", "1er Tiempo", "Córners", "Goles", "Tarjetas") else 0,
+                            float(c.get("confluence_score", 0.0)),
+                            float(c.get("value_score", 0.0)),
+                        ),
+                        reverse=True,
+                    )
+                    alt = alt_pool[0]
+                    item["value_alternative"] = {
+                        "selection": alt["selection"],
+                        "market_label": alt["market_label"],
+                        "probability": alt["probability"],
+                        "probability_pct": alt["probability_pct"],
+                        "fair_odd": alt["fair_odd"],
+                        "american_odd": alt.get("american_odd") or self._american_odd(float(alt["probability"])),
+                        "rationale": alt.get("rationale", ""),
+                    }
+
+        for item in selected:
+            same_cat = [
+                c for c in candidates
+                if c.get("category") == item.get("category")
+            ]
+            if len(same_cat) > 1:
+                same_cat_sorted = sorted(
+                    same_cat,
+                    key=lambda c: float(c.get("probability") or 0.0),
+                    reverse=True,
+                )[:5]
+                item["line_ladder"] = [
+                    {
+                        "id": str(c.get("id") or ""),
+                        "label": str(c.get("selection") or c.get("market_label") or ""),
+                        "probability": float(c.get("probability") or 0.0),
+                        "probability_pct": str(c.get("probability_pct") or ""),
+                        "fair_odd": c.get("fair_odd"),
+                        "market_odd": c.get("market_odd"),
+                        "ev_pct": c.get("ev_pct"),
+                        "is_selected": c.get("id") == item.get("id"),
+                    }
+                    for c in same_cat_sorted
+                ]
+
+            splits: List[Dict[str, Any]] = []
+            emp_c = item.get("empirical_confluence") or {}
+            if emp_c.get("recent_n"):
+                rn = int(emp_c["recent_n"])
+                rh = int(emp_c.get("recent_hits") or 0)
+                splits.append({
+                    "key": "l5",
+                    "label": "Últimos 5",
+                    "hits": rh,
+                    "total": rn,
+                    "rate_pct": round((rh / rn) * 100.0, 1) if rn > 0 else None,
+                })
+            tc_blk = item.get("team_comparison") or {}
+            tc_h = tc_blk.get("home") or {}
+            tc_a = tc_blk.get("away") or {}
+            comb_t = int(tc_h.get("total") or 0) + int(tc_a.get("total") or 0)
+            comb_h = int(tc_h.get("hits") or 0) + int(tc_a.get("hits") or 0)
+            if comb_t > 0:
+                splits.append({
+                    "key": "venue",
+                    "label": "Local + Visita",
+                    "hits": comb_h,
+                    "total": comb_t,
+                    "rate_pct": round((comb_h / comb_t) * 100.0, 1),
+                })
+            if emp_c.get("h2h_n"):
+                hn = int(emp_c["h2h_n"])
+                hh = int(emp_c.get("h2h_hits") or 0)
+                splits.append({
+                    "key": "h2h",
+                    "label": "H2H",
+                    "hits": hh,
+                    "total": hn,
+                    "rate_pct": round((hh / hn) * 100.0, 1) if hn > 0 else None,
+                })
+            if splits:
+                item["situational_splits"] = splits
+
+            if is_shadow_pick(
+                "football",
+                str(item.get("category") or ""),
+                float(item.get("probability") or 0.0),
+                edge_pct=item.get("edge_pct"),
+                league=league_code,
+                killed_categories=killed_categories,
+            ):
+                item["is_official"] = False
+                item["published"] = False
+            else:
+                item["published"] = bool(item.get("is_official"))
+
+            if reg_sig:
+                cat_s = item.get("category")
+                if cat_s == "Córners":
+                    z_vals = [float(reg_sig.get("corners_z_home", 0.0)), float(reg_sig.get("corners_z_away", 0.0))]
+                elif cat_s in ("Goles", "Resultado", "1er Tiempo"):
+                    z_vals = [float(reg_sig.get("goals_z_home", 0.0)), float(reg_sig.get("goals_z_away", 0.0))]
+                else:
+                    z_vals = []
+                if z_vals:
+                    z_max_abs = max(abs(z) for z in z_vals)
+                    z_max_pos = max(z_vals)
+                    tags = list(item.get("evidence_tags") or [])
+                    if z_max_abs >= 1.6 and "Regresión esperada" not in tags:
+                        tags.append("Regresión esperada")
+                    elif 0.6 <= z_max_pos < 1.6 and z_max_abs < 1.6 and "Ritmo sostenido" not in tags:
+                        tags.append("Ritmo sostenido")
+                    item["evidence_tags"] = tags[:3]
+            tc = item.get("team_comparison")
+            if tc:
+                item["home_recent_matches"] = (tc.get("home") or {}).get("matches") or []
+                item["away_recent_matches"] = (tc.get("away") or {}).get("matches") or []
 
         return selected

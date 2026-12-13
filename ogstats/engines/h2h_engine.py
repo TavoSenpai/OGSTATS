@@ -201,7 +201,7 @@ class HeadToHeadEngine:
         summary_short = f"{home_wins}V · {draws}E · {away_wins}D ({avg_tot_goals:.1f} gol/p)"
         insight = (
             f"{n} duelo(s) previo(s): {home_wins}V-{draws}E-{away_wins}D desde la óptica de {home_short} "
-            f"• Media {avg_tot_goals:.1f} goles • Ponderación H2H {alpha * 100:.1f}%"
+            f"• Media {avg_tot_goals:.1f} goles • Ponderación Historial {alpha * 100:.1f}%"
         )
 
         return {

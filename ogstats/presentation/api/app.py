@@ -1,9 +1,10 @@
 """Application factory for OGSTATS FastAPI server and Web Dashboard."""
 
+import logging
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -13,11 +14,133 @@ from ogstats.core.config import settings
 from ogstats.presentation.api.limiter import limiter
 from ogstats.presentation.api.routers import health, leagues, matches, nba, overview, players, reports, simulator
 
+logger = logging.getLogger("ogstats.api")
+
 WEB_STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
 WEB_DIST_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
 
+CSP_POLICY = (
+    "default-src 'self'; "
+    "img-src 'self' data: https://a.espncdn.com https://crests.football-data.org; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "script-src 'self'; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+class _PayloadTooLargeError(Exception):
+    pass
+
+
+class MaxBodySizeMiddleware:
+    """Reject HTTP requests whose Content-Length or streamed body exceeds MAX_REQUEST_BODY_BYTES."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        max_bytes = int(settings.MAX_REQUEST_BODY_BYTES)
+        for header_name, header_val in scope.get("headers", []):
+            if header_name.lower() == b"content-length":
+                try:
+                    if int(header_val.decode("latin-1").strip()) > max_bytes:
+                        resp = JSONResponse(status_code=413, content={"detail": "Payload Too Large"})
+                        await resp(scope, receive, send)
+                        return
+                except ValueError:
+                    resp = JSONResponse(status_code=400, content={"detail": "Invalid Content-Length"})
+                    await resp(scope, receive, send)
+                    return
+
+        seen_bytes = 0
+        response_started = False
+
+        async def wrapped_receive():
+            nonlocal seen_bytes
+            message = await receive()
+            if message["type"] == "http.request":
+                body_chunk = message.get("body", b"") or b""
+                seen_bytes += len(body_chunk)
+                if seen_bytes > max_bytes:
+                    raise _PayloadTooLargeError()
+            return message
+
+        async def wrapped_send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, wrapped_receive, wrapped_send)
+        except _PayloadTooLargeError:
+            if not response_started:
+                resp = JSONResponse(status_code=413, content={"detail": "Payload Too Large"})
+                await resp(scope, receive, send)
+            else:
+                raise
+
+
+class SecurityHeadersMiddleware:
+    """Inject standard HTTP security headers (CSP, HSTS, XFO, nosniff, Referrer & Permissions-Policy)."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "") or ""
+        is_prod = settings.is_production
+        is_https = scope.get("scheme") == "https"
+        if not is_https:
+            for header_name, header_val in scope.get("headers", []):
+                if header_name.lower() == b"x-forwarded-proto":
+                    if header_val.decode("latin-1").split(",")[0].strip().lower() == "https":
+                        is_https = True
+                    break
+
+        is_dev_docs = not is_prod and (
+            path in ("/docs", "/redoc", "/openapi.json")
+            or path.startswith("/docs/")
+            or path.startswith("/redoc/")
+        )
+
+        async def send_with_security_headers(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                existing = {k.lower() for k, _ in headers}
+
+                def _add(name: bytes, val: bytes) -> None:
+                    if name not in existing:
+                        headers.append((name, val))
+                        existing.add(name)
+
+                _add(b"x-content-type-options", b"nosniff")
+                _add(b"x-frame-options", b"DENY")
+                _add(b"referrer-policy", b"strict-origin-when-cross-origin")
+                _add(b"permissions-policy", b"camera=(), microphone=(), geolocation=()")
+                if is_prod or is_https:
+                    _add(b"strict-transport-security", b"max-age=31536000; includeSubDomains")
+                if not is_dev_docs:
+                    _add(b"content-security-policy", CSP_POLICY.encode("latin-1"))
+
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_security_headers)
+
 
 def create_app() -> FastAPI:
+    is_prod = settings.is_production
     application = FastAPI(
         title=settings.APP_NAME,
         version=settings.VERSION,
@@ -26,11 +149,21 @@ def create_app() -> FastAPI:
             "1X2 Dixon-Coles, Córners Binomial Negativa, Tarjetas Esperadas (xCards), "
             "Goleadores, Tiros a Puerta por Jugador (xSOT), Impacto de Bajas (WAR) y Monte Carlo."
         ),
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
     )
 
     application.state.limiter = limiter
     application.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled exception on %s %s", request.method, request.url.path, exc_info=exc)
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
     application.add_middleware(SlowAPIMiddleware)
+    application.add_middleware(MaxBodySizeMiddleware)
 
     application.add_middleware(
         CORSMiddleware,
@@ -39,6 +172,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization", "X-Admin-Token"],
     )
+    application.add_middleware(SecurityHeadersMiddleware)
 
     # 1. Include modular domain routers first (/api/*)
     application.include_router(health.router)
@@ -69,7 +203,18 @@ def create_app() -> FastAPI:
 
         @application.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa_fallback(full_path: str):
-            if full_path == "api" or full_path.startswith("api/"):
+            if (
+                full_path == "api"
+                or full_path.startswith("api/")
+                or (
+                    is_prod
+                    and (
+                        full_path in ("docs", "redoc", "openapi.json")
+                        or full_path.startswith("docs/")
+                        or full_path.startswith("redoc/")
+                    )
+                )
+            ):
                 raise HTTPException(status_code=404, detail="Not Found")
 
             candidate = (dist_root / full_path).resolve()
