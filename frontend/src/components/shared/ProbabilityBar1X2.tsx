@@ -1,3 +1,4 @@
+import { TermHelpBadge } from "@/components/ui/TermHelpBadge";
 import { formatDecimalOdd } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import type { Probabilities1X2 } from "@/types/api";
@@ -34,7 +35,7 @@ export function ProbabilityBar1X2({
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="min-w-0 truncate font-medium text-foreground">
           <span>{homeLabel}</span>{" "}
-          <span className="font-mono font-semibold text-primary tabular-nums">
+          <span className="font-mono font-semibold text-prob-home tabular-nums">
             {probabilities.home_win_pct}
           </span>
         </div>
@@ -45,7 +46,7 @@ export function ProbabilityBar1X2({
           </span>
         </div>
         <div className="min-w-0 truncate text-right font-medium text-foreground">
-          <span className="font-mono font-semibold text-signal-info tabular-nums">
+          <span className="font-mono font-semibold text-prob-away tabular-nums">
             {probabilities.away_win_pct}
           </span>{" "}
           <span>{awayLabel}</span>
@@ -72,10 +73,16 @@ export function ProbabilityBar1X2({
       </div>
 
       {showFairOdds ? (
-        <div className="flex items-center justify-between font-mono text-xs text-muted-foreground tabular-nums">
-          <span>1: {formatDecimalOdd(probabilities.fair_odds["1"])}</span>
-          <span>X: {formatDecimalOdd(probabilities.fair_odds.X)}</span>
-          <span>2: {formatDecimalOdd(probabilities.fair_odds["2"])}</span>
+        <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
+          <span className="inline-flex items-center gap-1 font-sans text-[11px] text-muted-foreground">
+            <span>Cuota justa</span>
+            <TermHelpBadge term="cuota_justa" />
+          </span>
+          <div className="flex items-center gap-3">
+            <span>1: {formatDecimalOdd(probabilities.fair_odds["1"])}</span>
+            <span>X: {formatDecimalOdd(probabilities.fair_odds.X)}</span>
+            <span>2: {formatDecimalOdd(probabilities.fair_odds["2"])}</span>
+          </div>
         </div>
       ) : null}
     </div>

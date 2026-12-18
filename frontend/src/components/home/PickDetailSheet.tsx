@@ -1,16 +1,16 @@
-import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { BookmarkPlus, CheckCircle2, ChevronRight, MinusCircle, XCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, ChevronRight, MinusCircle, Sparkles, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { addUserTrackerBet } from "@/lib/apiClient";
+import { EntityLogo } from "@/components/ui/EntityLogo";
+import { TermHelpBadge } from "@/components/ui/TermHelpBadge";
 import { PastMatchStatsSheet } from "@/components/shared/PastMatchStatsSheet";
 import { ResponsiveSheet } from "@/components/shared/ResponsiveSheet";
+import { TrackerSaveControl } from "@/components/shared/TrackerSaveControl";
 import {
-  formatAmericanOdd,
   formatDateWithTime,
   formatDecimalOdd,
   formatMatchup,
+  formatStatCopy,
   normalizeMatchup,
 } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
@@ -20,6 +20,7 @@ export interface PickDetailSheetProps {
   pick: CuratedPick | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialLineId?: string | null;
 }
 
 function TeamComparisonColumn({
@@ -102,7 +103,7 @@ function TeamComparisonColumn({
                   ) : item.hit === false ? (
                     <XCircle
                       aria-label="No cumplió"
-                      className="size-4 shrink-0 text-signal-live"
+                      className="size-4 shrink-0 text-signal-negative"
                     />
                   ) : (
                     <MinusCircle
@@ -154,19 +155,16 @@ export function PickDetailSheet({
   pick,
   open,
   onOpenChange,
+  initialLineId = null,
 }: PickDetailSheetProps) {
   const [selectedPastMatch, setSelectedPastMatch] =
     useState<RecentMatchItem | null>(null);
-  const [activeLineId, setActiveLineId] = useState<string | null>(null);
-  const [savedTracker, setSavedTracker] = useState<boolean>(false);
-  const queryClient = useQueryClient();
-  const trackMut = useMutation({
-    mutationFn: addUserTrackerBet,
-    onSuccess: () => {
-      setSavedTracker(true);
-      void queryClient.invalidateQueries({ queryKey: ["user-tracker"] });
-    },
-  });
+  const [activeLineId, setActiveLineId] = useState<string | null>(initialLineId);
+
+  useEffect(() => {
+    setActiveLineId(initialLineId ?? null);
+    setSelectedPastMatch(null);
+  }, [pick?.match_id, pick?.selection, initialLineId]);
 
   if (!pick) {
     return null;
@@ -206,86 +204,127 @@ export function PickDetailSheet({
     <ResponsiveSheet
       open={open}
       onOpenChange={onOpenChange}
-      title={matchup}
+      title={
+        <span
+          aria-label={matchup}
+          className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5"
+        >
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <EntityLogo src={pick.home_logo} name={pick.home_team} size={20} />
+            <span className="truncate">{pick.home_team}</span>
+          </span>
+          <span className="text-xs font-normal text-muted-foreground">vs</span>
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <EntityLogo src={pick.away_logo} name={pick.away_team} size={20} />
+            <span className="truncate">{pick.away_team}</span>
+          </span>
+        </span>
+      }
       description={`${pick.sport === "nba" ? "NBA" : pick.league_name} · ${dateTimeLabel}`}
       className="sm:max-w-2xl"
     >
       <div className="space-y-4">
-        <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted/40 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="secondary" className="text-[11px]">
-                {pick.market_label}
-              </Badge>
-              <span className="text-[11px] font-medium text-muted-foreground">
-                {pick.confidence_label}
-              </span>
-              {pick.segment_health ? (
-                <span className="rounded-full border border-border/80 bg-background/70 px-2 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                  {pick.category} · {pick.segment_health.hit_rate}% (n={pick.segment_health.n})
+        <div className="space-y-3 rounded-xl border border-border bg-muted/40 p-3.5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="secondary" className="text-[11px]">
+                  {pick.market_label}
+                </Badge>
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  {pick.confidence_label}
                 </span>
-              ) : null}
-            </div>
-            <p className="text-base font-bold text-foreground">
-              {displaySelection}
-            </p>
-            {pick.rationale ? (
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {pick.rationale}
-              </p>
-            ) : null}
-          </div>
-
-          <div className="shrink-0 font-mono tabular-nums sm:text-right">
-            <p className="text-xl font-extrabold text-primary">
-              {displayProbPct}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Justa {formatDecimalOdd(displayFairOdd)} (
-              {formatAmericanOdd(null, displayFairOdd)})
-            </p>
-            {displayMarketOdd != null ? (
-              <p className="text-[11px] text-muted-foreground">
-                Casa {formatDecimalOdd(displayMarketOdd)}
-                {displayEvPct != null ? (
-                  <span
-                    className={cn(
-                      "ml-1.5 font-semibold",
-                      displayEvPct >= 0
-                        ? "text-signal-positive"
-                        : "text-signal-warning"
-                    )}
-                  >
-                    EV {displayEvPct >= 0 ? "+" : ""}
-                    {displayEvPct.toFixed(1)}%
+                {pick.segment_health ? (
+                  <span className="rounded-full border border-border/80 bg-background/70 px-2 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                    {pick.category} · {pick.segment_health.hit_rate}% acierto
                   </span>
                 ) : null}
+                {pick.conviction_tier ? (
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "rounded-full text-[10px] font-semibold",
+                      pick.conviction_tier === "Alta convicción"
+                        ? "border-signal-positive-border bg-signal-positive-soft text-signal-positive"
+                        : pick.conviction_tier === "Cautela"
+                          ? "border-signal-warning-border bg-signal-warning-soft text-signal-warning"
+                          : "border-border bg-background/70 text-muted-foreground"
+                    )}
+                  >
+                    {pick.conviction_tier}
+                  </Badge>
+                ) : null}
+              </div>
+              <p className="text-base font-bold text-foreground">
+                {displaySelection}
               </p>
-            ) : null}
-            <Button
-              size="sm"
-              variant={savedTracker ? "secondary" : "outline"}
-              className="mt-2 h-7 text-[11px]"
-              disabled={trackMut.isPending || savedTracker}
-              onClick={() =>
-                trackMut.mutate({
-                  sport: pick.sport,
-                  league: pick.league_code,
-                  match_id: pick.match_id,
-                  home_team: pick.home_team,
-                  away_team: pick.away_team,
-                  match_date: pick.date,
-                  category: pick.category,
-                  market: pick.market_label,
-                  selection: displaySelection,
-                  user_odd: Number(displayMarketOdd ?? displayFairOdd ?? 1.8),
-                  stake_units: 1.0,
-                })
-              }
-            >
-              <BookmarkPlus className="mr-1 size-3.5" />
-              {savedTracker ? "Guardado (1u)" : "Registrar en mi Tracker"}
-            </Button>
+              {pick.rationale ? (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {formatStatCopy(pick.rationale)}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex shrink-0 flex-col gap-0.5 font-mono tabular-nums sm:items-end sm:text-right">
+              <p className="text-xl font-extrabold text-signal-positive">
+                {displayProbPct}
+              </p>
+              <p className="inline-flex items-center gap-1 text-xs text-muted-foreground sm:justify-end">
+                <span>Cuota justa {formatDecimalOdd(displayFairOdd)}</span>
+                <TermHelpBadge term="cuota_justa" />
+              </p>
+              {displayMarketOdd != null ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Casa {formatDecimalOdd(displayMarketOdd)}
+                  {displayEvPct != null ? (
+                    <span
+                      className={cn(
+                        "ml-1.5 font-semibold",
+                        displayEvPct >= 0
+                          ? "text-signal-positive"
+                          : "text-signal-warning"
+                      )}
+                    >
+                      Ventaja {displayEvPct >= 0 ? "+" : ""}
+                      {displayEvPct.toFixed(1)}%
+                    </span>
+                  ) : null}
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          {pick.ai_summary ? (
+            <p className="flex items-start gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2 text-xs leading-relaxed text-foreground/90">
+              <Sparkles className="mt-0.5 size-3.5 shrink-0 text-primary" />
+              <span>{formatStatCopy(pick.ai_summary)}</span>
+            </p>
+          ) : null}
+
+          {pick.context_alert &&
+          (pick.context_alert.impacto_bajas !== "bajo" ||
+            pick.context_alert.riesgo_rotacion !== "bajo") ? (
+            <p className="flex items-start gap-2 rounded-lg border border-signal-warning-border bg-signal-warning-soft px-3 py-1.5 text-[11px] text-signal-warning">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>{pick.context_alert.nota_breve}</span>
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-end border-t border-border/60 pt-2.5">
+            <TrackerSaveControl
+              sport={pick.sport}
+              league={pick.league_code}
+              matchId={pick.match_id}
+              homeTeam={pick.home_team}
+              awayTeam={pick.away_team}
+              matchDate={pick.date}
+              category={pick.category}
+              market={pick.market_label}
+              selection={displaySelection}
+              userOdd={Number(displayMarketOdd ?? displayFairOdd ?? 1.8)}
+              pickKey={activeLine ? activeLine.id : (pick.pick_key ?? undefined)}
+              spec={activeLine ? undefined : (pick.spec ?? undefined)}
+            />
           </div>
         </div>
 
@@ -340,32 +379,48 @@ export function PickDetailSheet({
         ) : null}
 
         {pick.value_alternative ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-signal-warning-border bg-signal-warning-soft px-3.5 py-2.5 text-xs">
-            <div className="min-w-0 space-y-0.5">
-              <p className="font-semibold text-signal-warning">
-                Alternativa mejor pagada
-              </p>
-              <p className="font-medium text-foreground">
-                {pick.value_alternative.selection}
-              </p>
-              {pick.value_alternative.rationale ? (
-                <p className="text-xs text-muted-foreground">
-                  {pick.value_alternative.rationale}
+          <div className="space-y-2.5 rounded-xl border border-signal-warning-border bg-signal-warning-soft px-3.5 py-3 text-xs">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="font-semibold text-signal-warning">
+                  {displayFairOdd != null && displayFairOdd < 1.45
+                    ? "Sugerencia alternativa"
+                    : "Alternativa mejor pagada"}
                 </p>
-              ) : null}
+                <p className="font-bold text-foreground">
+                  {pick.value_alternative.selection}
+                </p>
+                {pick.value_alternative.rationale ? (
+                  <p className="text-xs text-muted-foreground">
+                    {formatStatCopy(pick.value_alternative.rationale)}
+                  </p>
+                ) : null}
+              </div>
+              <div className="shrink-0 text-right font-mono tabular-nums">
+                <p className="font-bold text-signal-warning">
+                  {pick.value_alternative.probability_pct}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Cuota justa {formatDecimalOdd(pick.value_alternative.fair_odd)}
+                </p>
+              </div>
             </div>
-            <div className="shrink-0 text-right font-mono tabular-nums">
-              <p className="font-bold text-signal-warning">
-                {pick.value_alternative.probability_pct}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {formatDecimalOdd(pick.value_alternative.fair_odd)} (
-                {formatAmericanOdd(
-                  pick.value_alternative.american_odd,
-                  pick.value_alternative.fair_odd
-                )}
-                )
-              </p>
+            <div className="flex flex-wrap items-center justify-end border-t border-signal-warning-border/40 pt-2">
+              <TrackerSaveControl
+                sport={pick.sport}
+                league={pick.league_code}
+                matchId={pick.match_id}
+                homeTeam={pick.home_team}
+                awayTeam={pick.away_team}
+                matchDate={pick.date}
+                category={pick.value_alternative.category ?? pick.category}
+                market={pick.value_alternative.market_label}
+                selection={pick.value_alternative.selection}
+                userOdd={Number(pick.value_alternative.fair_odd ?? 1.8)}
+                pickKey={pick.value_alternative.pick_key ?? undefined}
+                spec={pick.value_alternative.spec ?? undefined}
+                compact
+              />
             </div>
           </div>
         ) : null}

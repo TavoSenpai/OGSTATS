@@ -38,7 +38,7 @@ export function OgstatsMark({ className }: OgstatsMarkProps) {
         width="4.25"
         height="11.5"
         rx="1.25"
-        className="fill-signal-info"
+        className="fill-signal-positive"
       />
       <rect
         x="20.75"

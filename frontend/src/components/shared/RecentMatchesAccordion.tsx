@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -89,7 +90,7 @@ function MatchRow({
         ) : item.hit === false ? (
           <XCircle
             aria-label="Fallo"
-            className="size-3.5 shrink-0 text-signal-live"
+            className="size-3.5 shrink-0 text-signal-negative"
           />
         ) : (
           <MinusCircle
@@ -136,7 +137,7 @@ function MatchRow({
         ) : item.hit === false ? (
           <XCircle
             aria-label="Fallo"
-            className="size-4 shrink-0 text-signal-live"
+            className="size-4 shrink-0 text-signal-negative"
           />
         ) : (
           <MinusCircle
@@ -307,38 +308,49 @@ export function RecentMatchesAccordion({
           />
         </button>
 
-        {open ? (
-          hasDual ? (
-            <div className="grid grid-cols-2 gap-2.5 border-t border-border/60 p-2 sm:gap-3 sm:p-2.5">
-              <DualTeamColumn
-                label={homeLabel || "Local"}
-                condition={homeCondition}
-                items={hList}
-                hits={hHits}
-                total={hTot}
-                onOpenStats={setSelectedMatch}
-              />
-              <DualTeamColumn
-                label={awayLabel || "Visita"}
-                condition={awayCondition}
-                items={aList}
-                hits={aHits}
-                total={aTot}
-                onOpenStats={setSelectedMatch}
-              />
-            </div>
-          ) : (
-            <ul className="divide-y divide-border/60 border-t border-border/60">
-              {matches.map((item, idx) => (
-                <MatchRow
-                  key={`${item.date}-${item.matchup}-${idx}`}
-                  item={item}
-                  onOpenStats={setSelectedMatch}
-                />
-              ))}
-            </ul>
-          )
-        ) : null}
+        <AnimatePresence initial={false}>
+          {open ? (
+            <motion.div
+              key="accordion-body"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              {hasDual ? (
+                <div className="grid grid-cols-2 gap-2.5 border-t border-border/60 p-2 sm:gap-3 sm:p-2.5">
+                  <DualTeamColumn
+                    label={homeLabel || "Local"}
+                    condition={homeCondition}
+                    items={hList}
+                    hits={hHits}
+                    total={hTot}
+                    onOpenStats={setSelectedMatch}
+                  />
+                  <DualTeamColumn
+                    label={awayLabel || "Visita"}
+                    condition={awayCondition}
+                    items={aList}
+                    hits={aHits}
+                    total={aTot}
+                    onOpenStats={setSelectedMatch}
+                  />
+                </div>
+              ) : (
+                <ul className="divide-y divide-border/60 border-t border-border/60">
+                  {matches.map((item, idx) => (
+                    <MatchRow
+                      key={`${item.date}-${item.matchup}-${idx}`}
+                      item={item}
+                      onOpenStats={setSelectedMatch}
+                    />
+                  ))}
+                </ul>
+              )}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
 
       <PastMatchStatsSheet

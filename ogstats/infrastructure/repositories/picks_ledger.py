@@ -7,6 +7,7 @@ import json
 import math
 import os
 import sqlite3
+import uuid
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -48,8 +49,21 @@ CREATE TABLE IF NOT EXISTS picks (
 );
 CREATE INDEX IF NOT EXISTS idx_picks_status ON picks(status);
 CREATE INDEX IF NOT EXISTS idx_picks_sport_match ON picks(sport, match_id);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT UNIQUE NOT NULL,
+    name TEXT,
+    avatar_url TEXT,
+    provider TEXT NOT NULL DEFAULT 'google',
+    google_sub TEXT UNIQUE NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub);
 CREATE TABLE IF NOT EXISTS user_bets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
     sport TEXT NOT NULL,
     league TEXT NOT NULL,
     match_id INTEGER NOT NULL,
@@ -59,11 +73,16 @@ CREATE TABLE IF NOT EXISTS user_bets (
     category TEXT NOT NULL,
     market TEXT NOT NULL,
     selection TEXT NOT NULL,
+    pick_key TEXT,
+    spec TEXT,
+    parlay_group_id TEXT,
+    parlay_title TEXT,
     user_odd REAL NOT NULL,
     stake_units REAL NOT NULL DEFAULT 1.0,
     closing_odd REAL,
     clv_pct REAL,
     status TEXT NOT NULL DEFAULT 'pending',
+    result_note TEXT,
     profit_units REAL,
     created_at TEXT NOT NULL,
     settled_at TEXT
@@ -101,8 +120,21 @@ CREATE TABLE IF NOT EXISTS picks (
 );
 CREATE INDEX IF NOT EXISTS idx_picks_status ON picks(status);
 CREATE INDEX IF NOT EXISTS idx_picks_sport_match ON picks(sport, match_id);
+CREATE TABLE IF NOT EXISTS users (
+    id BIGSERIAL PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    name TEXT,
+    avatar_url TEXT,
+    provider TEXT NOT NULL DEFAULT 'google',
+    google_sub TEXT UNIQUE NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub);
 CREATE TABLE IF NOT EXISTS user_bets (
     id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT,
     sport TEXT NOT NULL,
     league TEXT NOT NULL,
     match_id BIGINT NOT NULL,
@@ -112,11 +144,16 @@ CREATE TABLE IF NOT EXISTS user_bets (
     category TEXT NOT NULL,
     market TEXT NOT NULL,
     selection TEXT NOT NULL,
+    pick_key TEXT,
+    spec TEXT,
+    parlay_group_id TEXT,
+    parlay_title TEXT,
     user_odd DOUBLE PRECISION NOT NULL,
     stake_units DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     closing_odd DOUBLE PRECISION,
     clv_pct DOUBLE PRECISION,
     status TEXT NOT NULL DEFAULT 'pending',
+    result_note TEXT,
     profit_units DOUBLE PRECISION,
     created_at TEXT NOT NULL,
     settled_at TEXT
@@ -127,7 +164,7 @@ CREATE INDEX IF NOT EXISTS idx_user_bets_status ON user_bets(status);
 INSERT_COLUMNS = (
     "sport, league, match_id, home_team, away_team, match_date, pick_key, category, market, "
     "selection, probability, raw_probability, fair_odd, confidence, spec, published, "
-    "opening_market_odds, closing_market_odds, clv_pct, created_at"
+    "opening_market_odds, closing_market_odds, clv_pct, features_json, ai_selected, created_at"
 )
 
 
@@ -182,8 +219,8 @@ def _confidence_bucket(p: float) -> str:
     if p >= 0.70:
         return "70%+"
     if p >= 0.60:
-        return "60â€“70%"
-    return "50â€“60%"
+        return "60–70%"
+    return "50–60%"
 
 
 class PicksLedger:
@@ -212,12 +249,16 @@ class PicksLedger:
                     if statement.strip():
                         conn.execute(statement)
             self._ensure_clv_columns()
+            self._ensure_user_bet_columns()
+            self._ensure_ai_columns()
         else:
             self.database_url = ""
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             with self._conn() as c:
                 c.executescript(SCHEMA)
             self._ensure_clv_columns()
+            self._ensure_user_bet_columns()
+            self._ensure_ai_columns()
 
     def _ensure_clv_columns(self) -> None:
         clv_cols = ("opening_market_odds", "closing_market_odds", "clv_pct", "raw_probability")
@@ -236,6 +277,43 @@ class PicksLedger:
                 if "published" not in existing:
                     c.execute("ALTER TABLE picks ADD COLUMN published INTEGER NOT NULL DEFAULT 1")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_picks_published ON picks(published)")
+                c.commit()
+
+    def _ensure_user_bet_columns(self) -> None:
+        extra_cols = ("pick_key", "spec", "result_note", "parlay_group_id", "parlay_title")
+        if self.is_postgres:
+            with self._pool.connection() as conn:
+                conn.execute("ALTER TABLE user_bets ADD COLUMN IF NOT EXISTS user_id BIGINT")
+                for col in extra_cols:
+                    conn.execute(f"ALTER TABLE user_bets ADD COLUMN IF NOT EXISTS {col} TEXT")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_user_bets_user_status ON user_bets(user_id, status)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_user_bets_parlay_group ON user_bets(user_id, parlay_group_id)")
+        else:
+            with self._conn() as c:
+                existing = {row[1] for row in c.execute("PRAGMA table_info(user_bets)").fetchall()}
+                if "user_id" not in existing:
+                    c.execute("ALTER TABLE user_bets ADD COLUMN user_id INTEGER")
+                for col in extra_cols:
+                    if col not in existing:
+                        c.execute(f"ALTER TABLE user_bets ADD COLUMN {col} TEXT")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_user_bets_user_status ON user_bets(user_id, status)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_user_bets_parlay_group ON user_bets(user_id, parlay_group_id)")
+                c.commit()
+
+    def _ensure_ai_columns(self) -> None:
+        if self.is_postgres:
+            with self._pool.connection() as conn:
+                conn.execute("ALTER TABLE picks ADD COLUMN IF NOT EXISTS features_json TEXT")
+                conn.execute("ALTER TABLE picks ADD COLUMN IF NOT EXISTS ai_selected INTEGER DEFAULT 0")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_picks_ai_selected ON picks(ai_selected)")
+        else:
+            with self._conn() as c:
+                existing = {row[1] for row in c.execute("PRAGMA table_info(picks)").fetchall()}
+                if "features_json" not in existing:
+                    c.execute("ALTER TABLE picks ADD COLUMN features_json TEXT")
+                if "ai_selected" not in existing:
+                    c.execute("ALTER TABLE picks ADD COLUMN ai_selected INTEGER DEFAULT 0")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_picks_ai_selected ON picks(ai_selected)")
                 c.commit()
 
     def close(self) -> None:
@@ -279,7 +357,7 @@ class PicksLedger:
             return tx.execute(query, params).rowcount
 
     def _insert_ignore_sql(self) -> str:
-        placeholders = ",".join(["?"] * 20)
+        placeholders = ",".join(["?"] * 22)
         if self.is_postgres:
             return (
                 f"INSERT INTO picks ({INSERT_COLUMNS}) VALUES ({placeholders}) "
@@ -323,6 +401,13 @@ class PicksLedger:
                 raw_prob = p.get("raw_probability")
                 raw_prob_val = float(raw_prob) if raw_prob is not None else prob_val
                 pub_val = 1 if p.get("published", True) else 0
+                raw_feat = p.get("features_json")
+                feat_str = (
+                    json.dumps(raw_feat, ensure_ascii=False)
+                    if isinstance(raw_feat, dict)
+                    else (str(raw_feat) if raw_feat else None)
+                )
+                ai_sel_val = 1 if p.get("ai_selected") else 0
                 cur = tx.execute(
                     insert_sql,
                     (
@@ -334,6 +419,8 @@ class PicksLedger:
                         float(open_odd) if open_odd is not None else None,
                         float(close_odd) if close_odd is not None else None,
                         clv_val,
+                        feat_str,
+                        ai_sel_val,
                         now,
                     ),
                 )
@@ -423,6 +510,47 @@ class PicksLedger:
             q += " AND COALESCE(published, 1) = 0"
         q += " ORDER BY match_date DESC, id ASC"
         return self._fetchall(q, args)
+
+    def mark_ai_selected(self, sport: str, match_id: int, pick_key: str) -> int:
+        """Marks an existing ledger row as selected by the AI pick selector (shadow audit)."""
+        return self._execute(
+            "UPDATE picks SET ai_selected=1 WHERE sport=? AND match_id=? AND pick_key=?",
+            (str(sport), int(match_id), str(pick_key)),
+        )
+
+    def get_ai_vs_base_summary(self, sport: Optional[str] = None) -> Dict[str, Any]:
+        """Compares settled performance of ai_selected=1 vs baseline (ai_selected=0) picks."""
+        q = "SELECT probability, status, COALESCE(ai_selected, 0) AS ai_selected FROM picks WHERE status IN ('won', 'lost')"
+        args: List[Any] = []
+        if sport:
+            q += " AND sport=?"
+            args.append(sport)
+        rows = self._fetchall(q, args)
+        ai_rows = [r for r in rows if int(r.get("ai_selected") or 0) == 1]
+        base_rows = [r for r in rows if int(r.get("ai_selected") or 0) == 0]
+
+        def _stats(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+            if not items:
+                return {"n": 0, "hit_rate": None, "brier_score": None, "log_loss": None}
+            won = sum(1 for i in items if i["status"] == "won")
+            brier, ll = self._calibration_metrics(items)
+            return {
+                "n": len(items),
+                "hit_rate": round((won / len(items)) * 100.0, 1),
+                "brier_score": brier,
+                "log_loss": ll,
+            }
+
+        return {"ai_selected": _stats(ai_rows), "baseline": _stats(base_rows)}
+
+    def get_settled_for_conviction(self, limit: int = 3000) -> List[Dict[str, Any]]:
+        return self._fetchall(
+            "SELECT id, sport, league, category, match_date, probability, fair_odd, "
+            "opening_market_odds, features_json, COALESCE(ai_selected, 0) AS ai_selected, status "
+            "FROM picks WHERE status IN ('won', 'lost') "
+            "ORDER BY match_date ASC, id ASC LIMIT ?",
+            (int(limit),),
+        )
 
     @staticmethod
     def _calibration_metrics(items: List[Dict[str, Any]]) -> tuple:
@@ -672,7 +800,15 @@ class PicksLedger:
                 "avg_pred": round(st.avg_pred * 100.0, 1),
                 "ece": st.ece,
                 "wilson_lb_80": round(st.wilson_lb_80 * 100.0, 1),
-                "status": "KILLED_SHADOW" if st.killed else ("PROMOTE_READY" if st.promote_ready else "ACTIVE"),
+                "status": (
+                    "KILLED_SHADOW"
+                    if st.killed
+                    else (
+                        "INSUFFICIENT_SAMPLE"
+                        if st.n < 30
+                        else ("PROMOTE_READY" if st.promote_ready else "ACTIVE")
+                    )
+                ),
                 "reason": st.reason,
             }
             for (_, _), st in sorted(gates_map.items(), key=lambda kv: (kv[0][0], -kv[1].n))
@@ -698,64 +834,261 @@ class PicksLedger:
             "won_picks": won_picks[:30],
             "by_category": self._agg(rows, lambda r: r["category"]),
             "by_league": self._agg(rows, lambda r: r["league"]),
-            "by_sport": self._agg(rows, lambda r: "NBA" if r["sport"] == "nba" else "FÃºtbol"),
+            "by_sport": self._agg(rows, lambda r: "NBA" if r["sport"] == "nba" else "Fútbol"),
             "by_confidence": self._agg(rows, lambda r: _confidence_bucket(r["probability"])),
             "trend": trend,
             "matches": graded_matches + pending_matches,
             "segment_health": segment_health,
         }
 
-    # --- Personal Bet Tracker (user_bets) ---
+    # --- Users (Google OAuth) ---
 
-    def add_user_bet(self, bet: Dict[str, Any]) -> int:
+    def get_user_by_id(self, user_id: int) -> Optional[Dict[str, Any]]:
+        rows = self._fetchall(
+            "SELECT id, email, name, avatar_url, provider, google_sub, created_at, updated_at, last_login_at "
+            "FROM users WHERE id=?",
+            (int(user_id),),
+        )
+        return dict(rows[0]) if rows else None
+
+    def upsert_google_user(
+        self,
+        google_sub: str,
+        email: str,
+        name: Optional[str] = None,
+        avatar_url: Optional[str] = None,
+    ) -> Dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
-        odd = round(max(1.01, float(bet["user_odd"])), 4)
-        stake = round(max(0.05, float(bet.get("stake_units") or 1.0)), 3)
+        clean_sub = str(google_sub).strip()
+        clean_email = str(email).strip().lower()
+        clean_name = (name or "").strip() or None
+        clean_avatar = (avatar_url or "").strip() or None
+
+        existing = self._fetchall(
+            "SELECT id FROM users WHERE google_sub=? OR email=? LIMIT 1",
+            (clean_sub, clean_email),
+        )
+        if existing:
+            uid = int(existing[0]["id"])
+            with self._tx() as tx:
+                tx.execute(
+                    "UPDATE users SET email=?, name=?, avatar_url=?, google_sub=?, updated_at=?, last_login_at=? WHERE id=?",
+                    (clean_email, clean_name, clean_avatar, clean_sub, now, now, uid),
+                )
+            return self.get_user_by_id(uid) or {}
+
         with self._tx() as tx:
             if self.is_postgres:
                 cur = tx.execute(
                     """
-                    INSERT INTO user_bets
-                    (sport, league, match_id, home_team, away_team, match_date,
-                     category, market, selection, user_odd, stake_units, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                    INSERT INTO users (email, name, avatar_url, provider, google_sub, created_at, updated_at, last_login_at)
+                    VALUES (?, ?, ?, 'google', ?, ?, ?, ?)
                     RETURNING id
                     """,
-                    (
-                        str(bet["sport"]), str(bet["league"]), int(bet["match_id"]),
-                        str(bet["home_team"]), str(bet["away_team"]), str(bet["match_date"]),
-                        str(bet["category"]), str(bet["market"]), str(bet["selection"]),
-                        odd, stake, now,
-                    ),
+                    (clean_email, clean_name, clean_avatar, clean_sub, now, now, now),
                 )
                 row = cur.fetchone()
-                return int(row["id"]) if row else 0
+                uid = int(row["id"]) if row else 0
+            else:
+                cur = tx.execute(
+                    """
+                    INSERT INTO users (email, name, avatar_url, provider, google_sub, created_at, updated_at, last_login_at)
+                    VALUES (?, ?, ?, 'google', ?, ?, ?, ?)
+                    """,
+                    (clean_email, clean_name, clean_avatar, clean_sub, now, now, now),
+                )
+                uid = int(cur.lastrowid or 0)
+        return self.get_user_by_id(uid) or {}
+
+    # --- Personal Bet Tracker (user_bets) ---
+
+    def _insert_user_bet_tx(
+        self,
+        tx: _Tx,
+        bet: Dict[str, Any],
+        uid: Optional[int],
+        now: str,
+    ) -> int:
+        odd = round(max(1.01, float(bet["user_odd"])), 4)
+        stake = round(max(0.05, float(bet.get("stake_units") or 1.0)), 3)
+        pick_key = str(bet["pick_key"]) if bet.get("pick_key") else None
+        parlay_group_id = str(bet["parlay_group_id"]) if bet.get("parlay_group_id") else None
+        parlay_title = str(bet["parlay_title"]) if bet.get("parlay_title") else None
+        raw_spec = bet.get("spec")
+        if isinstance(raw_spec, dict):
+            spec_str: Optional[str] = json.dumps(raw_spec, ensure_ascii=False)
+        elif raw_spec is not None:
+            spec_str = str(raw_spec)
+        else:
+            spec_str = None
+
+        params = (
+            uid, str(bet["sport"]), str(bet["league"]), int(bet["match_id"]),
+            str(bet["home_team"]), str(bet["away_team"]), str(bet["match_date"]),
+            str(bet["category"]), str(bet["market"]), str(bet["selection"]),
+            pick_key, spec_str, parlay_group_id, parlay_title, odd, stake, now,
+        )
+        if self.is_postgres:
             cur = tx.execute(
                 """
                 INSERT INTO user_bets
-                (sport, league, match_id, home_team, away_team, match_date,
-                 category, market, selection, user_odd, stake_units, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                (user_id, sport, league, match_id, home_team, away_team, match_date,
+                 category, market, selection, pick_key, spec, parlay_group_id, parlay_title,
+                 user_odd, stake_units, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                RETURNING id
                 """,
-                (
-                    str(bet["sport"]), str(bet["league"]), int(bet["match_id"]),
-                    str(bet["home_team"]), str(bet["away_team"]), str(bet["match_date"]),
-                    str(bet["category"]), str(bet["market"]), str(bet["selection"]),
-                    odd, stake, now,
-                ),
+                params,
             )
-            return int(cur.lastrowid or 0)
+            row = cur.fetchone()
+            return int(row["id"]) if row else 0
+        cur = tx.execute(
+            """
+            INSERT INTO user_bets
+            (user_id, sport, league, match_id, home_team, away_team, match_date,
+             category, market, selection, pick_key, spec, parlay_group_id, parlay_title,
+             user_odd, stake_units, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+            """,
+            params,
+        )
+        return int(cur.lastrowid or 0)
+
+    def add_user_bet(self, bet: Dict[str, Any], user_id: Optional[int] = None) -> int:
+        now = datetime.now(timezone.utc).isoformat()
+        raw_uid = user_id if user_id is not None else bet.get("user_id")
+        uid = int(raw_uid) if raw_uid is not None else None
+        parlay_group_id = str(bet["parlay_group_id"]) if bet.get("parlay_group_id") else None
+        pick_key = str(bet["pick_key"]) if bet.get("pick_key") else None
+        selection = str(bet["selection"]).strip()
+
+        # Deduplicate pending single bets for the same user/sport/match/(pick_key or selection)
+        if not parlay_group_id:
+            with self._tx() as tx:
+                if uid is not None:
+                    if pick_key:
+                        dup = tx.execute(
+                            "SELECT id FROM user_bets WHERE user_id=? AND sport=? AND match_id=? "
+                            "AND parlay_group_id IS NULL AND status='pending' AND pick_key=? LIMIT 1",
+                            (uid, str(bet["sport"]), int(bet["match_id"]), pick_key),
+                        ).fetchone()
+                    else:
+                        dup = tx.execute(
+                            "SELECT id FROM user_bets WHERE user_id=? AND sport=? AND match_id=? "
+                            "AND parlay_group_id IS NULL AND status='pending' AND LOWER(selection)=LOWER(?) LIMIT 1",
+                            (uid, str(bet["sport"]), int(bet["match_id"]), selection),
+                        ).fetchone()
+                else:
+                    dup = tx.execute(
+                        "SELECT id FROM user_bets WHERE user_id IS NULL AND sport=? AND match_id=? "
+                        "AND parlay_group_id IS NULL AND status='pending' AND LOWER(selection)=LOWER(?) LIMIT 1",
+                        (str(bet["sport"]), int(bet["match_id"]), selection),
+                    ).fetchone()
+                if dup is not None:
+                    return int(dup["id"] if isinstance(dup, dict) else dup[0])
+                return self._insert_user_bet_tx(tx, bet, uid, now)
+
+        with self._tx() as tx:
+            return self._insert_user_bet_tx(tx, bet, uid, now)
+
+    def add_user_parlay(
+        self,
+        user_id: int,
+        title: str,
+        stake_units: float,
+        legs: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        group_id = f"parlay_{uuid.uuid4().hex[:12]}"
+        now = datetime.now(timezone.utc).isoformat()
+        ids: List[int] = []
+        # Atomic transaction: either all legs are inserted or none
+        with self._tx() as tx:
+            for leg in legs:
+                bet_payload = {
+                    **leg,
+                    "stake_units": stake_units,
+                    "parlay_group_id": group_id,
+                    "parlay_title": title,
+                }
+                ids.append(self._insert_user_bet_tx(tx, bet_payload, int(user_id), now))
+        return {"parlay_group_id": group_id, "ids": ids, "ok": True}
+
+    def delete_user_parlay(self, parlay_group_id: str, user_id: int) -> bool:
+        with self._tx() as tx:
+            cur = tx.execute(
+                "DELETE FROM user_bets WHERE parlay_group_id=? AND user_id=?",
+                (str(parlay_group_id), int(user_id)),
+            )
+            return cur.rowcount > 0
+
+    def due_pending_user_bets(
+        self,
+        grace_hours: float = 1.4,
+        user_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=grace_hours)
+        if user_id is not None:
+            rows = self._fetchall(
+                "SELECT * FROM user_bets WHERE status='pending' AND user_id=?",
+                (int(user_id),),
+            )
+        else:
+            rows = self._fetchall("SELECT * FROM user_bets WHERE status='pending'")
+        due = []
+        for r in rows:
+            try:
+                d = datetime.fromisoformat(str(r["match_date"]).replace("Z", "+00:00"))
+                if d.tzinfo is None:
+                    d = d.replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if d <= cutoff:
+                due.append(dict(r))
+        return due
+
+    def find_settled_pick_for_user_bet(
+        self,
+        sport: str,
+        match_id: int,
+        pick_key: Optional[str],
+        selection: str,
+    ) -> Optional[Dict[str, Any]]:
+        rows = self._fetchall(
+            "SELECT status, result_note, closing_market_odds, pick_key, selection "
+            "FROM picks WHERE sport=? AND match_id=? AND status IN ('won', 'lost', 'void')",
+            (str(sport), int(match_id)),
+        )
+        if not rows:
+            return None
+        if pick_key:
+            for r in rows:
+                if str(r.get("pick_key") or "") == str(pick_key):
+                    return dict(r)
+        norm_sel = (selection or "").strip().lower()
+        if norm_sel:
+            for r in rows:
+                if str(r.get("selection") or "").strip().lower() == norm_sel:
+                    return dict(r)
+        return None
 
     def settle_user_bet(
         self,
         bet_id: int,
         status: str,
         closing_odd: Optional[float] = None,
+        result_note: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> bool:
         st = str(status).lower()
         if st not in ("won", "lost", "void"):
             return False
-        rows = self._fetchall("SELECT * FROM user_bets WHERE id=?", (int(bet_id),))
+        if user_id is not None:
+            rows = self._fetchall(
+                "SELECT * FROM user_bets WHERE id=? AND user_id=?",
+                (int(bet_id), int(user_id)),
+            )
+        else:
+            rows = self._fetchall("SELECT * FROM user_bets WHERE id=?", (int(bet_id),))
         if not rows:
             return False
         row = dict(rows[0])
@@ -763,47 +1096,127 @@ class PicksLedger:
         stake = float(row["stake_units"])
         profit = round(stake * (odd - 1.0), 3) if st == "won" else (-round(stake, 3) if st == "lost" else 0.0)
         clv = compute_clv_pct(odd, closing_odd) if closing_odd is not None else row.get("clv_pct")
+        note = result_note if result_note is not None else row.get("result_note")
         now = datetime.now(timezone.utc).isoformat()
         with self._tx() as tx:
-            cur = tx.execute(
-                "UPDATE user_bets SET status=?, profit_units=?, closing_odd=?, clv_pct=?, settled_at=? WHERE id=?",
-                (st, profit, closing_odd if closing_odd is not None else row.get("closing_odd"), clv, now, int(bet_id)),
-            )
+            if user_id is not None:
+                cur = tx.execute(
+                    "UPDATE user_bets SET status=?, profit_units=?, closing_odd=?, clv_pct=?, result_note=?, settled_at=? "
+                    "WHERE id=? AND user_id=?",
+                    (st, profit, closing_odd if closing_odd is not None else row.get("closing_odd"), clv, note, now, int(bet_id), int(user_id)),
+                )
+            else:
+                cur = tx.execute(
+                    "UPDATE user_bets SET status=?, profit_units=?, closing_odd=?, clv_pct=?, result_note=?, settled_at=? WHERE id=?",
+                    (st, profit, closing_odd if closing_odd is not None else row.get("closing_odd"), clv, note, now, int(bet_id)),
+                )
             return cur.rowcount > 0
 
-    def delete_user_bet(self, bet_id: int) -> bool:
+    def delete_user_bet(self, bet_id: int, user_id: Optional[int] = None) -> bool:
         with self._tx() as tx:
-            cur = tx.execute("DELETE FROM user_bets WHERE id=?", (int(bet_id),))
+            if user_id is not None:
+                cur = tx.execute(
+                    "DELETE FROM user_bets WHERE id=? AND user_id=?",
+                    (int(bet_id), int(user_id)),
+                )
+            else:
+                cur = tx.execute("DELETE FROM user_bets WHERE id=?", (int(bet_id),))
             return cur.rowcount > 0
 
-    def list_user_bets(self, limit: int = 100) -> List[Dict[str, Any]]:
-        rows = self._fetchall(
-            "SELECT * FROM user_bets ORDER BY created_at DESC, id DESC LIMIT ?",
-            (int(limit),),
-        )
+    def list_user_bets(self, limit: int = 100, user_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        if user_id is not None:
+            rows = self._fetchall(
+                "SELECT * FROM user_bets WHERE user_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
+                (int(user_id), int(limit)),
+            )
+        else:
+            rows = self._fetchall(
+                "SELECT * FROM user_bets ORDER BY created_at DESC, id DESC LIMIT ?",
+                (int(limit),),
+            )
         return [dict(r) for r in rows]
 
-    def get_user_tracker_summary(self) -> Dict[str, Any]:
-        bets = self.list_user_bets(limit=500)
-        graded = [b for b in bets if b["status"] in ("won", "lost")]
-        won = sum(1 for b in graded if b["status"] == "won")
-        lost = sum(1 for b in graded if b["status"] == "lost")
-        pending = sum(1 for b in bets if b["status"] == "pending")
-        staked = sum(float(b["stake_units"]) for b in graded)
-        profit = sum(float(b.get("profit_units") or 0.0) for b in graded)
+    def get_user_tracker_summary(
+        self,
+        user_id: Optional[int] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        bets = self.list_user_bets(limit=1000, user_id=user_id)
+        singles = [b for b in bets if not b.get("parlay_group_id")]
+        parlay_groups: Dict[str, List[Dict[str, Any]]] = {}
+        for b in bets:
+            gid = b.get("parlay_group_id")
+            if gid:
+                parlay_groups.setdefault(str(gid), []).append(b)
+
+        # Consolidate parlays at ticket level so stakes/profits aren't multiplied per leg
+        parlays_summary: List[Dict[str, Any]] = []
+        for gid, legs_rows in parlay_groups.items():
+            statuses = [str(x.get("status") or "pending").lower() for x in legs_rows]
+            if any(s == "lost" for s in statuses):
+                p_status = "lost"
+            elif all(s == "void" for s in statuses):
+                p_status = "void"
+            elif all(s in ("won", "void") for s in statuses) and any(s == "won" for s in statuses):
+                p_status = "won"
+            else:
+                p_status = "pending"
+
+            stake_u = float(legs_rows[0].get("stake_units") or 1.0)
+            active_odds = [float(x["user_odd"]) for x in legs_rows if str(x.get("status")) != "void"]
+            comb_odd = 1.0
+            for o in active_odds:
+                comb_odd *= o
+            comb_odd = round(comb_odd if active_odds else 1.0, 2)
+
+            if p_status == "won":
+                net_p: Optional[float] = round(stake_u * (comb_odd - 1.0), 3)
+            elif p_status == "lost":
+                net_p = -round(stake_u, 3)
+            elif p_status == "void":
+                net_p = 0.0
+            else:
+                net_p = None
+
+            parlays_summary.append({
+                "parlay_group_id": gid,
+                "title": legs_rows[0].get("parlay_title") or f"Parlay ({len(legs_rows)} selecciones)",
+                "stake_units": stake_u,
+                "combined_odd": comb_odd,
+                "status": p_status,
+                "profit_units": net_p,
+                "created_at": legs_rows[0].get("created_at"),
+                "legs": legs_rows,
+            })
+
+        graded_singles = [b for b in singles if b["status"] in ("won", "lost")]
+        graded_parlays = [p for p in parlays_summary if p["status"] in ("won", "lost")]
+        won = sum(1 for b in graded_singles if b["status"] == "won") + sum(1 for p in graded_parlays if p["status"] == "won")
+        lost = sum(1 for b in graded_singles if b["status"] == "lost") + sum(1 for p in graded_parlays if p["status"] == "lost")
+        pending = sum(1 for b in singles if b["status"] == "pending") + sum(1 for p in parlays_summary if p["status"] == "pending")
+        graded_count = len(graded_singles) + len(graded_parlays)
+        staked = sum(float(b["stake_units"]) for b in graded_singles) + sum(float(p["stake_units"]) for p in graded_parlays)
+        profit = sum(float(b.get("profit_units") or 0.0) for b in graded_singles) + sum(float(p.get("profit_units") or 0.0) for p in graded_parlays)
         clvs = [float(b["clv_pct"]) for b in bets if b.get("clv_pct") is not None]
+
+        safe_offset = max(0, int(offset))
+        safe_limit = max(1, min(500, int(limit)))
+
         return {
             "summary": {
-                "total": len(bets),
+                "total": len(singles) + len(parlays_summary),
                 "won": won,
                 "lost": lost,
                 "pending": pending,
-                "hit_rate": round((won / len(graded)) * 100.0, 1) if graded else None,
+                "hit_rate": round((won / graded_count) * 100.0, 1) if graded_count else None,
                 "staked_units": round(staked, 2),
                 "net_units": round(profit, 2),
                 "roi_pct": round((profit / staked) * 100.0, 1) if staked > 0 else None,
                 "avg_clv_pct": round(sum(clvs) / len(clvs), 2) if clvs else None,
                 "clv_sample_size": len(clvs),
             },
-            "bets": bets[:100],
+            "bets": bets[safe_offset : safe_offset + safe_limit],
+            "total_bets_count": len(bets),
+            "parlays": parlays_summary,
         }

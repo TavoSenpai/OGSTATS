@@ -178,3 +178,36 @@ export function addDaysIso(baseIso: string, days: number): string {
   dt.setUTCDate(dt.getUTCDate() + days);
   return dt.toISOString().slice(0, 10);
 }
+
+/**
+ * Normaliza textos estadísticos visibles homologando cualquier mención a xG
+ * o goles esperados hacia "Goles esp.".
+ */
+export function formatStatCopy(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(/\bgoles\s+esperados\b/gi, "Goles esp.")
+    .replace(/\bxG\b/gi, "Goles esp.")
+    .replace(/Goles esp\.\s*(?:proyectad[oa]s?|estimad[oa]s?)/gi, "Goles esp.")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/**
+ * Filtra etiquetas de evidencia redundantes (ej. "Total proy: ...") y
+ * normaliza su terminología con `formatStatCopy`.
+ */
+export function filterRedundantEvidenceTags(
+  tags: string[],
+  hasGoalsChip = false
+): string[] {
+  if (!Array.isArray(tags) || tags.length === 0) return [];
+  return tags
+    .map((tag) => formatStatCopy(tag))
+    .filter((tag) => {
+      if (!tag) return false;
+      if (/^total\s+proy(?:ectado)?\b/i.test(tag)) return false;
+      if (hasGoalsChip && /^goles\s+esp\.\s*:?\s*\d/i.test(tag)) return false;
+      return true;
+    });
+}

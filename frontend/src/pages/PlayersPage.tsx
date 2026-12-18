@@ -80,7 +80,7 @@ function LeaderList({
           mode === "goals"
             ? `Goles esp. ${player.goalscoring.xg.toFixed(2)} · 1er gol ${player.goalscoring.first_scorer_pct}`
             : mode === "sot"
-              ? `Tiros ${player.shooting.expected_shots.toFixed(1)} · TAP ${player.shooting.expected_sot.toFixed(1)} · 2+ TAP ${player.shooting.sot_2plus_pct}`
+              ? `Tiros ${player.shooting.expected_shots.toFixed(1)} · A puerta ${player.shooting.expected_sot.toFixed(1)} · 2+ a puerta ${player.shooting.sot_2plus_pct}`
               : `Minutos esp.: ${player.expected_minutes}'`;
 
         return (
@@ -221,7 +221,7 @@ export function PlayersPage() {
           <p className="text-xs text-muted-foreground">
             {leadersQuery.data
               ? `${leadersQuery.data.competition.name} · Fecha: ${leadersQuery.data.from_date}`
-              : "Top goleadores, tiros a puerta (TAP) y candidatos a tarjeta"}
+              : "Top goleadores, tiros a puerta y candidatos a tarjeta"}
           </p>
         </div>
 
@@ -279,12 +279,12 @@ export function PlayersPage() {
             className={cn(
               "inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors md:min-h-9",
               includeAbsences
-                ? "border-primary/65 bg-primary/14 text-primary"
+                ? "border-foreground/30 bg-foreground/10 text-foreground"
                 : "border-border bg-card text-muted-foreground hover:text-foreground"
             )}
           >
             <ShieldCheck className="size-3.5" />
-            <span>Bajas WAR</span>
+            <span>Bajas</span>
           </button>
         </div>
       </section>
@@ -425,19 +425,19 @@ export function PlayersPage() {
                   </strong>
                 </p>
                 <p className="text-muted-foreground">
-                  TAP esp.:{" "}
+                  A puerta esp.:{" "}
                   <strong className="text-foreground">
                     {selectedPlayer.shooting.expected_sot.toFixed(2)}
                   </strong>
                 </p>
                 <p className="text-muted-foreground">
-                  1+ TAP:{" "}
+                  1+ a puerta:{" "}
                   <strong className="font-mono text-primary">
                     {selectedPlayer.shooting.sot_1plus_pct}
                   </strong>
                 </p>
                 <p className="text-muted-foreground">
-                  2+ TAP:{" "}
+                  2+ a puerta:{" "}
                   <strong className="text-foreground">
                     {selectedPlayer.shooting.sot_2plus_pct}
                   </strong>

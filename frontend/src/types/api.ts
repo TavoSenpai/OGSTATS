@@ -200,6 +200,9 @@ export interface TeamComparison {
 }
 
 export interface ValueAlternative {
+  pick_key?: string | null;
+  category?: string | null;
+  spec?: Record<string, unknown> | null;
   selection: string;
   market_label: string;
   probability: number;
@@ -219,7 +222,12 @@ export interface SegmentHealthSummary {
   n: number;
   hit_rate: number;
   ece: number;
-  status: "PROMOTE_READY" | "ACTIVE" | "KILLED_SHADOW" | (string & {});
+  status:
+    | "PROMOTE_READY"
+    | "ACTIVE"
+    | "KILLED_SHADOW"
+    | "INSUFFICIENT_SAMPLE"
+    | (string & {});
 }
 
 export interface LineLadderOption {
@@ -243,6 +251,12 @@ export interface SituationalSplit {
   hits: number;
   total: number;
   rate_pct: number | null;
+}
+
+export interface PreMatchContextSignal {
+  impacto_bajas: "bajo" | "medio" | "alto";
+  riesgo_rotacion: "bajo" | "medio" | "alto";
+  nota_breve: string;
 }
 
 export interface CuratedPick {
@@ -282,12 +296,20 @@ export interface CuratedPick {
   away_recent_matches?: RecentMatchItem[];
   edge_pct: number | null;
   pick_role: "anchor" | "sweet_spot" | "value_upside" | (string & {}) | null;
+  risk_tier?: "conservador" | "equilibrado" | "alto" | (string & {}) | null;
+  pick_key?: string | null;
+  spec?: Record<string, unknown> | null;
   value_score: number | null;
   empirical_confluence?: EmpiricalConfluence | null;
   evidence_tags: string[];
   expected_markets?: ExpectedMarketsSummary;
   value_alternative?: ValueAlternative | null;
   team_comparison?: TeamComparison | null;
+  ai_summary?: string | null;
+  ai_reason?: string | null;
+  conviction_tier?: "Alta convicción" | "Estándar" | "Cautela" | (string & {}) | null;
+  conviction_prob?: number | null;
+  context_alert?: PreMatchContextSignal | null;
   context_tag: string;
 }
 
@@ -306,6 +328,11 @@ export interface ParlayLeg {
   fair_odd: number;
   pick_role: "anchor" | "sweet_spot" | "value_upside" | (string & {});
   trend_label: string;
+  pick_key?: string | null;
+  spec?: Record<string, unknown> | null;
+  match_date?: string | null;
+  risk_tier?: "conservador" | "equilibrado" | "alto" | (string & {}) | null;
+  value_alternative?: ValueAlternative | null;
 }
 
 export interface RecommendedParlay {
@@ -382,6 +409,7 @@ export interface MatchRecommendedPick {
   empirical_confluence: EmpiricalConfluence;
   pick_role: "anchor" | "sweet_spot" | "value_upside" | (string & {});
   pick_profile: "anchor" | "balanced" | "plus_money" | (string & {});
+  risk_tier?: "conservador" | "equilibrado" | "alto" | (string & {}) | null;
   value_score: number;
   confluence_score: number;
   confluence_breakdown: {
@@ -393,6 +421,11 @@ export interface MatchRecommendedPick {
   };
   value_alternative?: ValueAlternative | null;
   team_comparison?: TeamComparison | null;
+  ai_summary?: string | null;
+  ai_reason?: string | null;
+  conviction_tier?: "Alta convicción" | "Estándar" | "Cautela" | (string & {}) | null;
+  conviction_prob?: number | null;
+  context_alert?: PreMatchContextSignal | null;
 }
 
 export interface MatchSettledPick {
@@ -750,6 +783,8 @@ export interface NbaPick {
   fair_odd: number | null;
   american_odd: number | null;
   pick_profile: "anchor" | "balanced" | "plus_money";
+  risk_tier?: "conservador" | "equilibrado" | "alto" | (string & {}) | null;
+  value_alternative?: ValueAlternative | null;
   confluence_score: number;
   is_official: boolean;
   confidence_label: string;
@@ -930,6 +965,7 @@ export interface PicksReportParams {
   league?: string;
   days?: number;
   auto_settle?: boolean;
+  include_shadow?: boolean;
 }
 
 export interface ReportAggregateRow {
@@ -973,7 +1009,12 @@ export interface PicksReportResponse {
     avg_pred: number;
     ece: number;
     wilson_lb_80: number;
-    status: "PROMOTE_READY" | "ACTIVE" | "KILLED_SHADOW" | (string & {});
+    status:
+      | "PROMOTE_READY"
+      | "ACTIVE"
+      | "KILLED_SHADOW"
+      | "INSUFFICIENT_SAMPLE"
+      | (string & {});
     reason: string;
   }>;
   won_picks: Array<{
@@ -1059,6 +1100,10 @@ export interface UserBetItem {
   category: string;
   market: string;
   selection: string;
+  pick_key?: string | null;
+  result_note?: string | null;
+  parlay_group_id?: string | null;
+  parlay_title?: string | null;
   user_odd: number;
   stake_units: number;
   closing_odd?: number | null;
@@ -1067,6 +1112,17 @@ export interface UserBetItem {
   profit_units?: number | null;
   created_at: string;
   settled_at?: string | null;
+}
+
+export interface UserParlayGroup {
+  parlay_group_id: string;
+  title: string;
+  stake_units: number;
+  combined_odd: number;
+  status: "pending" | "won" | "lost" | "void" | (string & {});
+  profit_units?: number | null;
+  created_at?: string | null;
+  legs: UserBetItem[];
 }
 
 export interface UserTrackerResponse {
@@ -1083,4 +1139,92 @@ export interface UserTrackerResponse {
     clv_sample_size: number;
   };
   bets: UserBetItem[];
+  parlays?: UserParlayGroup[];
+}
+
+export interface CustomParlayBuildRequest {
+  query?: string;
+  sport?: "all" | "football" | "nba";
+  day?: "today" | "tomorrow";
+  leagues?: string[];
+  legs_count?: number;
+  risk_profile?: "Conservador" | "Equilibrado" | "Valor";
+  include_markets?: string[];
+  exclude_markets?: string[];
+  include_teams?: string[];
+  exclude_teams?: string[];
+  min_total_odd?: number;
+  max_total_odd?: number;
+  min_leg_prob?: number;
+  direction?: "over" | "under" | "home" | "away" | "btts";
+  min_trend_hits?: number;
+  avoid_high_absences?: boolean;
+  min_conviction?: "Alta convicción" | "Estándar";
+  exclude_match_ids?: number[];
+  locked_legs?: Array<{ match_id: number; selection?: string }>;
+  prefer_higher_odds?: boolean;
+  current_legs?: ParlayLeg[];
+  previous_filters?: Record<string, unknown>;
+}
+
+export interface CustomParlayBuildResponse {
+  id: string;
+  profile: string;
+  title: string;
+  legs: ParlayLeg[];
+  alternatives: ParlayLeg[];
+  combined_probability: number;
+  combined_probability_pct: string;
+  combined_fair_odd: number;
+  estimated_odd: number;
+  applied_filters: {
+    sport: string;
+    day?: string;
+    leagues: string[];
+    legs_count: number;
+    risk_profile: string;
+    include_markets: string[];
+    exclude_markets: string[];
+    include_teams?: string[];
+    exclude_teams?: string[];
+    min_total_odd?: number;
+    max_total_odd?: number;
+    min_leg_prob?: number;
+    direction?: string;
+    min_trend_hits?: number;
+    avoid_high_absences?: boolean;
+    min_conviction?: string;
+    prefer_higher_odds?: boolean;
+  };
+  explanation: string;
+  shortfall_reason?: string | null;
+  bottleneck_filter?: string | null;
+  suggested_relaxation?: Record<string, unknown> | null;
+}
+
+export interface AIPickSelectRequest {
+  query: string;
+  sport?: "all" | "football" | "nba";
+  max_picks?: number;
+}
+
+export interface AIPickSelectResponse {
+  picks: CuratedPick[];
+  applied_filters: string[];
+  reason_by_key: Record<string, string>;
+  used_llm: boolean;
+  pool_size: number;
+}
+
+export interface AuthUser {
+  id: number;
+  email: string;
+  name?: string | null;
+  avatar_url?: string | null;
+  provider: string;
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  user: AuthUser | null;
 }

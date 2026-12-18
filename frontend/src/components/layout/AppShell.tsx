@@ -1,12 +1,14 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink, useLocation, useOutlet } from "react-router-dom";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   Activity,
   BarChart3,
   Flame,
   Home,
+  LogIn,
+  LogOut,
   Menu,
   Moon,
   Sliders,
@@ -24,8 +26,48 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
 import { cn } from "@/lib/utils";
+
+function UserAvatar({
+  src,
+  name,
+  size = 24,
+}: {
+  src?: string | null;
+  name: string;
+  size?: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  const safeSrc =
+    src && src.startsWith("https://") && !failed ? src : null;
+  const initial = (name.trim().charAt(0) || "U").toUpperCase();
+
+  if (safeSrc) {
+    return (
+      <img
+        src={safeSrc}
+        alt={name}
+        width={size}
+        height={size}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="shrink-0 rounded-full object-cover border border-border/60"
+        style={{ width: size, height: size }}
+      />
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/15 font-mono text-[11px] font-bold text-primary"
+      style={{ width: size, height: size }}
+    >
+      {initial}
+    </span>
+  );
+}
 
 interface NavItem {
   to: string;
@@ -74,6 +116,8 @@ export function AppShell({ children }: AppShellProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [legalOpen, setLegalOpen] = useState(false);
   const { theme, toggleTheme } = useTheme();
+  const { user, isAuthenticated, openAuthModal, logout } = useAuth();
+  const prefersReducedMotion = useReducedMotion();
   const location = useLocation();
   const outlet = useOutlet();
 
@@ -82,8 +126,8 @@ export function AppShell({ children }: AppShellProps) {
   );
 
   return (
-    <div className="flex min-h-dvh w-full max-w-full flex-col overflow-x-hidden bg-background text-foreground">
-      <header className="sticky top-0 z-30 border-b border-border bg-background">
+    <div className="flex h-dvh w-full max-w-full flex-col overflow-hidden bg-background text-foreground md:h-auto md:min-h-dvh md:overflow-x-hidden md:overflow-y-visible">
+      <header className="shrink-0 z-30 border-b border-border bg-background md:sticky md:top-0">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4">
           <NavLink
             to="/"
@@ -132,70 +176,105 @@ export function AppShell({ children }: AppShellProps) {
             })}
           </nav>
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={
-              theme === "dark" ? "Activar tema claro" : "Activar tema oscuro"
-            }
-            className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors active:scale-[0.985] hover:bg-muted hover:text-foreground"
-          >
-            {theme === "dark" ? (
-              <Sun className="size-5" />
+          <div className="flex items-center gap-1.5">
+            {isAuthenticated && user ? (
+              <div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-card/80 px-2 py-1">
+                <UserAvatar
+                  src={user.avatar_url}
+                  name={user.name || user.email}
+                  size={24}
+                />
+                <span className="max-w-[120px] truncate text-xs font-medium text-foreground">
+                  {user.name || user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  aria-label="Cerrar sesión"
+                  title="Cerrar sesión"
+                  className="inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <LogOut className="size-4" />
+                </button>
+              </div>
             ) : (
-              <Moon className="size-5" />
+              <button
+                type="button"
+                onClick={() => openAuthModal()}
+                className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-primary transition-colors hover:bg-primary/20 active:scale-[0.985]"
+              >
+                <LogIn className="size-4" />
+                <span>Acceder</span>
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={
+                theme === "dark" ? "Activar tema claro" : "Activar tema oscuro"
+              }
+              className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors active:scale-[0.985] hover:bg-muted hover:text-foreground"
+            >
+              {theme === "dark" ? (
+                <Sun className="size-5" />
+              ) : (
+                <Moon className="size-5" />
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 overflow-x-hidden px-4 pt-5 pb-8 md:px-6 md:py-7">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={location.pathname}
-            variants={ROUTE_VARIANTS}
-            initial="enter"
-            animate="center"
-            exit="exit"
-            transition={ROUTE_TRANSITION}
-          >
-            {children ?? outlet}
-          </motion.div>
-        </AnimatePresence>
-      </main>
+      <div className="flex flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain md:overflow-visible">
+        <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 px-4 pt-5 pb-6 md:px-6 md:py-7">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={location.pathname}
+              variants={ROUTE_VARIANTS}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={ROUTE_TRANSITION}
+            >
+              {children ?? outlet}
+            </motion.div>
+          </AnimatePresence>
+        </main>
 
-      <footer
-        role="contentinfo"
-        className="mx-auto mt-6 w-full max-w-6xl border-t border-border/60 px-4 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] text-[11px] leading-relaxed text-muted-foreground md:pb-6"
-      >
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2">
-            <span className="mt-0.5 inline-flex shrink-0 items-center rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground tabular-nums">
-              +18
-            </span>
-            <p className="min-w-0">
-              OGSTATS es una herramienta estadística e informativa basada en
-              modelos cuantitativos. No es una casa de apuestas, no garantiza
-              resultados y no constituye asesoramiento financiero. Uso exclusivo
-              para mayores de 18 años. Juega con responsabilidad.
-            </p>
+        <footer
+          role="contentinfo"
+          className="mx-auto mt-6 w-full max-w-6xl border-t border-border/60 px-4 pt-4 pb-6 text-[11px] leading-relaxed text-muted-foreground"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 inline-flex shrink-0 items-center rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground tabular-nums">
+                +18
+              </span>
+              <p className="min-w-0">
+                OGSTATS es una herramienta estadística e informativa basada en
+                modelos cuantitativos. No es una casa de apuestas, no garantiza
+                resultados y no constituye asesoramiento financiero. Uso exclusivo
+                para mayores de 18 años. Juega con responsabilidad.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setLegalOpen(true)}
+              className="inline-flex min-h-11 shrink-0 cursor-pointer items-center self-start font-medium text-foreground underline underline-offset-4 active:scale-[0.985] hover:text-primary sm:self-center"
+            >
+              Aviso completo
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setLegalOpen(true)}
-            className="inline-flex min-h-11 shrink-0 cursor-pointer items-center self-start font-medium text-foreground underline underline-offset-4 active:scale-[0.985] hover:text-primary sm:self-center"
-          >
-            Aviso completo
-          </button>
-        </div>
-      </footer>
+        </footer>
+      </div>
 
       <nav
         aria-label="Barra de navegación inferior"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background pb-[env(safe-area-inset-bottom)] md:hidden"
+        className="shrink-0 z-40 border-t border-border/60 bg-background/95 px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
       >
-        <div className="mx-auto grid h-16 max-w-lg grid-cols-5 items-center px-1">
+        <div className="mx-auto grid h-14 max-w-md grid-cols-5 items-center rounded-full border border-border bg-card/95 px-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
           {PRIMARY_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             return (
@@ -205,7 +284,7 @@ export function AppShell({ children }: AppShellProps) {
                 end={item.end}
                 className={({ isActive }) =>
                   cn(
-                    "relative flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium transition-colors active:scale-[0.985]",
+                    "relative z-0 flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-medium transition-colors active:scale-[0.96]",
                     isActive
                       ? "text-primary"
                       : "text-muted-foreground hover:text-foreground"
@@ -216,13 +295,31 @@ export function AppShell({ children }: AppShellProps) {
                   <>
                     {isActive ? (
                       <motion.span
-                        layoutId="active-tab-dot"
+                        layoutId="active-tab-glow"
                         transition={INDICATOR_TRANSITION}
-                        className="absolute top-1 h-0.5 w-6 rounded-full bg-primary"
-                      />
+                        className="absolute inset-x-1 inset-y-1 -z-10 rounded-full bg-primary/12 ring-1 ring-primary/30"
+                      >
+                        <span className="absolute -top-1 left-1/2 h-[2px] w-7 -translate-x-1/2 rounded-full bg-primary shadow-[0_0_10px_1px_var(--primary)]" />
+                      </motion.span>
                     ) : null}
-                    <Icon className="size-5" />
-                    <span>{item.label}</span>
+                    <motion.span
+                      key={isActive ? `flip-${item.to}` : `idle-${item.to}`}
+                      initial={
+                        isActive && !prefersReducedMotion
+                          ? { rotateY: -90, scale: 0.85 }
+                          : false
+                      }
+                      animate={{ rotateY: 0, scale: 1 }}
+                      transition={{
+                        type: "spring",
+                        stiffness: 380,
+                        damping: 22,
+                      }}
+                      className="inline-flex items-center justify-center"
+                    >
+                      <Icon className="size-[18px]" />
+                    </motion.span>
+                    <span className="leading-none">{item.label}</span>
                   </>
                 )}
               </NavLink>
@@ -235,7 +332,7 @@ export function AppShell({ children }: AppShellProps) {
             aria-expanded={moreOpen}
             aria-label="Más secciones"
             className={cn(
-              "relative flex min-h-11 min-w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md text-[11px] font-medium transition-colors active:scale-[0.985]",
+              "relative z-0 flex min-h-11 min-w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-medium transition-colors active:scale-[0.96]",
               isMoreRouteActive
                 ? "text-primary"
                 : "text-muted-foreground hover:text-foreground"
@@ -243,13 +340,15 @@ export function AppShell({ children }: AppShellProps) {
           >
             {isMoreRouteActive ? (
               <motion.span
-                layoutId="active-tab-dot"
+                layoutId="active-tab-glow"
                 transition={INDICATOR_TRANSITION}
-                className="absolute top-1 h-0.5 w-6 rounded-full bg-primary"
-              />
+                className="absolute inset-x-1 inset-y-1 -z-10 rounded-full bg-primary/12 ring-1 ring-primary/30"
+              >
+                <span className="absolute -top-1 left-1/2 h-[2px] w-7 -translate-x-1/2 rounded-full bg-primary shadow-[0_0_10px_1px_var(--primary)]" />
+              </motion.span>
             ) : null}
-            <Menu className="size-5" />
-            <span>Más</span>
+            <Menu className="size-[18px]" />
+            <span className="leading-none">Más</span>
           </button>
         </div>
       </nav>
@@ -306,6 +405,51 @@ export function AppShell({ children }: AppShellProps) {
                 {theme === "dark" ? "Oscuro" : "Claro"}
               </span>
             </button>
+
+            {isAuthenticated && user ? (
+              <div className="flex min-h-12 items-center justify-between gap-3 rounded-xl border border-border/70 bg-card/80 px-4 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <UserAvatar
+                    src={user.avatar_url}
+                    name={user.name || user.email}
+                    size={28}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-foreground">
+                      {user.name || "Cuenta Google"}
+                    </p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {user.email}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void logout();
+                  }}
+                  className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                >
+                  <LogOut className="size-3.5" />
+                  Salir
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  openAuthModal();
+                }}
+                className="flex min-h-12 items-center justify-between gap-3 rounded-xl border border-primary/40 bg-primary/10 px-4 py-2.5 text-sm font-semibold text-primary transition-colors hover:bg-primary/20"
+              >
+                <span className="flex items-center gap-3">
+                  <LogIn className="size-5 shrink-0" />
+                  <span>Acceder con Google</span>
+                </span>
+              </button>
+            )}
           </div>
         </SheetContent>
       </Sheet>

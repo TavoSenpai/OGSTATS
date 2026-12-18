@@ -1,15 +1,18 @@
 """Settles pending ledger picks against official final results (ESPN open summaries)."""
 
 import asyncio
+import json
 import re
 import ssl
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
 from ogstats.core.config import LEAGUE_CATALOG
 from ogstats.core.espn import espn_get
+from ogstats.infrastructure.repositories.fixtures_cache import FixturesCache
 from ogstats.infrastructure.repositories.picks_ledger import PicksLedger, compute_clv_pct
 
 SOCCER_PATH = "/apis/site/v2/sports/soccer"
@@ -33,9 +36,47 @@ def _stat(team_stats: List[Dict[str, Any]], name: str) -> float:
 
 
 class PicksSettlementService:
-    def __init__(self, ledger: PicksLedger) -> None:
+    def __init__(self, ledger: PicksLedger, cache: Optional[FixturesCache] = None) -> None:
         self.ledger = ledger
+        self.cache = cache
         self._ssl = ssl.create_default_context()
+
+    @staticmethod
+    def _is_expired_pending(match_date: Any, max_hours: float = 72.0) -> bool:
+        try:
+            d = datetime.fromisoformat(str(match_date or "").replace("Z", "+00:00"))
+            if d.tzinfo is None:
+                d = d.replace(tzinfo=timezone.utc)
+            return (datetime.now(timezone.utc) - d) > timedelta(hours=max_hours)
+        except Exception:
+            return False
+
+    async def _fetch_summary_cached(
+        self,
+        client: httpx.AsyncClient,
+        sem: asyncio.Semaphore,
+        sport: str,
+        league: str,
+        mid: int,
+        path: str,
+    ) -> Tuple[Optional[Dict[str, Any]], bool]:
+        cache_key = f"summary:{sport}:{league}:{mid}"
+        if self.cache is not None:
+            cached = self.cache.get(cache_key)
+            if isinstance(cached, dict):
+                return cached, False
+        r = await espn_get(client, path, sem=sem)
+        if r is None or r.status_code != 200:
+            return None, (r is not None and r.status_code == 403)
+        data = r.json()
+        if self.cache is not None and isinstance(data, dict):
+            try:
+                st = (data.get("header") or {}).get("competitions", [{}])[0].get("status", {}).get("type", {}).get("state")
+                if st == "post":
+                    self.cache.put(cache_key, data, ttl_sec=86400)
+            except Exception:
+                pass
+        return data, False
 
     # ---------- football ----------
     @staticmethod
@@ -242,13 +283,21 @@ class PicksSettlementService:
 
         kind, side = spec.get("kind"), spec.get("side")
         if kind == "ml":
+            if eval_h == eval_a:
+                return "void", f"{note} (Push)"
             ok = eval_h > eval_a if side == "home" else eval_a > eval_h
         elif kind == "spread":
             diff = (eval_h - eval_a) + float(spec["line"])
+            if abs(diff) < 1e-9:
+                return "void", f"{note} (Push)"
             ok = diff > 0 if side == "home" else diff < 0
         elif kind == "total":
-            ok = (eval_h + eval_a) > float(spec["line"]) if side == "over" else (eval_h + eval_a) < float(spec["line"])
-            note += f" · Total {eval_h + eval_a}"
+            tot_val = eval_h + eval_a
+            line_val = float(spec["line"])
+            note += f" · Total {tot_val}"
+            if abs(tot_val - line_val) < 1e-9:
+                return "void", f"{note} (Push)"
+            ok = tot_val > line_val if side == "over" else tot_val < line_val
         else:
             return "void", "Mercado no verificable"
         return ("won" if ok else "lost"), note
@@ -287,9 +336,280 @@ class PicksSettlementService:
         if pk_key == "outcome_away":
             t_obj = pc.get("awayTeamOdds") or {}
             return _ml_to_dec(t_obj.get("moneyLine"))
+        if pk_key in ("nba_spread", "nba_spread_alt", "nba_spread_hr"):
+            spec = pick.get("spec")
+            side = "home"
+            if isinstance(spec, str) and '"away"' in spec:
+                side = "away"
+            elif isinstance(spec, dict):
+                side = spec.get("side", "home")
+            t_obj = pc.get("homeTeamOdds" if side == "home" else "awayTeamOdds") or {}
+            return _ml_to_dec(t_obj.get("spreadOdds") or t_obj.get("pointSpreadOdds"))
+        if pk_key in ("nba_total", "nba_total_hr", "goals_o25", "goals_u25"):
+            spec = pick.get("spec")
+            side = "over" if "o25" in pk_key else ("under" if "u25" in pk_key else "over")
+            if isinstance(spec, str) and '"under"' in spec:
+                side = "under"
+            elif isinstance(spec, dict) and spec.get("side") == "under":
+                side = "under"
+            return _ml_to_dec(pc.get("overOdds" if side == "over" else "underOdds"))
         return None
 
+    @staticmethod
+    def _resolve_user_bet_pick_spec(bet: Dict[str, Any]) -> Tuple[str, Optional[str]]:
+        """Resolves (pick_key, spec_json) for a user_bet, inferring from selection/market when legacy."""
+        sport = str(bet.get("sport") or "").lower()
+        existing_key = str(bet.get("pick_key") or "").strip()
+        existing_spec = bet.get("spec")
+        if isinstance(existing_spec, dict):
+            existing_spec_str: Optional[str] = json.dumps(existing_spec, ensure_ascii=False)
+        elif existing_spec:
+            existing_spec_str = str(existing_spec)
+        else:
+            existing_spec_str = None
+
+        sel = str(bet.get("selection") or "").strip()
+        sel_low = sel.lower()
+        mkt_low = str(bet.get("market") or "").strip().lower()
+        cat_low = str(bet.get("category") or "").strip().lower()
+        home_low = str(bet.get("home_team") or "").strip().lower()
+        away_low = str(bet.get("away_team") or "").strip().lower()
+
+        if sport == "nba":
+            if existing_spec_str and existing_spec_str != "{}":
+                return existing_key or "nba_pick", existing_spec_str
+            period = "1h" if any(t in mkt_low or t in sel_low for t in ("1h", "1ra mitad", "primera mitad", "1er tiempo")) else "full"
+            m_tot = re.search(r"(más de|mas de|over|\+)\s*([\d.]+)", sel_low)
+            if m_tot and ("total" in mkt_low or "puntos" in sel_low or "over" in sel_low or "más" in sel_low or "mas" in sel_low):
+                return existing_key or "nba_total", json.dumps({"kind": "total", "side": "over", "line": float(m_tot.group(2)), "period": period})
+            m_und = re.search(r"(menos de|under)\s*([\d.]+)", sel_low)
+            if m_und:
+                return existing_key or "nba_total", json.dumps({"kind": "total", "side": "under", "line": float(m_und.group(2)), "period": period})
+            def _match_nba_side() -> str:
+                _NBA_ABBR: Dict[str, Tuple[str, ...]] = {
+                    "hawks": ("atl",),
+                    "celtics": ("bos",),
+                    "nets": ("bkn", "brk", "njn"),
+                    "hornets": ("cha", "cho"),
+                    "bulls": ("chi",),
+                    "cavaliers": ("cle", "cavs"),
+                    "mavericks": ("dal", "mavs"),
+                    "nuggets": ("den",),
+                    "pistons": ("det",),
+                    "warriors": ("gsw", "gs"),
+                    "rockets": ("hou",),
+                    "pacers": ("ind",),
+                    "clippers": ("lac", "clips"),
+                    "lakers": ("lal",),
+                    "grizzlies": ("mem", "grizz"),
+                    "heat": ("mia",),
+                    "bucks": ("mil",),
+                    "timberwolves": ("min", "wolves"),
+                    "pelicans": ("nop", "no", "pels"),
+                    "knicks": ("nyk", "ny"),
+                    "thunder": ("okc",),
+                    "magic": ("orl",),
+                    "76ers": ("phi", "sixers"),
+                    "suns": ("phx", "pho"),
+                    "blazers": ("por",),
+                    "kings": ("sac",),
+                    "spurs": ("sas", "sa"),
+                    "raptors": ("tor", "raps"),
+                    "jazz": ("uta", "utah"),
+                    "wizards": ("was", "wsh", "wiz"),
+                }
+                _GENERIC = {"los", "angeles", "new", "san", "golden", "oklahoma", "city", "portland", "trail"}
+
+                def _tokens(t: str) -> List[str]:
+                    toks = [w for w in re.split(r"[^a-z0-9]+", t.lower()) if w]
+                    out: List[str] = []
+                    for w in toks:
+                        if len(w) >= 3 and w not in _GENERIC:
+                            out.append(w)
+                    if toks and toks[0] not in _GENERIC and len(toks[0]) >= 3:
+                        out.append(toks[0][:3])
+                    if toks:
+                        out.extend(_NBA_ABBR.get(toks[-1], ()))
+                    return list(dict.fromkeys(out))
+
+                def _score(t: str) -> int:
+                    return sum(1 for tok in _tokens(t) if re.search(rf"\b{re.escape(tok)}\b", sel_low))
+
+                h_score = _score(home_low)
+                a_score = _score(away_low)
+                if a_score > h_score:
+                    return "away"
+                return "home"
+
+            m_sp = re.search(r"([+-]\s*\d+(?:\.\d+)?)", sel_low)
+            if m_sp and ("spread" in mkt_low or "hándicap" in mkt_low or "handicap" in mkt_low or m_sp):
+                line_val = float(m_sp.group(1).replace(" ", ""))
+                side = _match_nba_side()
+                return existing_key or "nba_spread", json.dumps({"kind": "spread", "side": side, "line": line_val, "period": period})
+            side = _match_nba_side()
+            return existing_key or "nba_ml", json.dumps({"kind": "ml", "side": side, "period": period})
+
+        # Football
+        known_prefixes = ("outcome_", "goals_", "ht_", "corners_", "cards_", "player_")
+        if existing_key.startswith(known_prefixes):
+            return existing_key, existing_spec_str
+
+        is_1h = any(t in sel_low or t in mkt_low or t in cat_low for t in ("1t", "1er tiempo", "primer tiempo", "medio tiempo"))
+        if is_1h:
+            if re.search(r"(más de|mas de|\+)\s*0\.5", sel_low):
+                return "ht_goals_o05", existing_spec_str
+            if re.search(r"menos de\s*0\.5", sel_low):
+                return "ht_goals_u05", existing_spec_str
+            if re.search(r"(más de|mas de|\+)\s*1\.5", sel_low):
+                return "ht_goals_o15", existing_spec_str
+            if re.search(r"menos de\s*1\.5", sel_low):
+                return "ht_goals_u15", existing_spec_str
+            if "1x" in sel_low:
+                return "ht_outcome_1x", existing_spec_str
+            if "x2" in sel_low:
+                return "ht_outcome_x2", existing_spec_str
+            if "empate" in sel_low:
+                return "ht_outcome_draw", existing_spec_str
+            if away_low and away_low in sel_low:
+                return "ht_outcome_away", existing_spec_str
+            if home_low and home_low in sel_low:
+                return "ht_outcome_home", existing_spec_str
+
+        m_cc = re.search(r"(más de|mas de|menos de|over|under)\s*([\d.]+)\s*(córner|corner|tarjeta)", sel_low)
+        if m_cc:
+            side = "under" if m_cc.group(1) in ("menos de", "under") else "over"
+            kind = "corners" if "rner" in m_cc.group(3) else "cards"
+            return f"{kind}_{side}_{m_cc.group(2)}", existing_spec_str
+
+        m_g = re.search(r"(más de|mas de|menos de|over|under)\s*(0\.5|1\.5|2\.5|3\.5|4\.5|5\.5)", sel_low)
+        if m_g:
+            side_ch = "u" if m_g.group(1) in ("menos de", "under") else "o"
+            line_ch = m_g.group(2).replace(".", "")
+            return f"goals_{side_ch}{line_ch}", existing_spec_str
+
+        if "ambos marcan" in sel_low or "btts" in sel_low:
+            if re.search(r"\bno\b", sel_low):
+                return "goals_btts_no", existing_spec_str
+            return "goals_btts_yes", existing_spec_str
+
+        if "1x" in sel_low:
+            return "outcome_1x", existing_spec_str
+        if "x2" in sel_low:
+            return "outcome_x2", existing_spec_str
+        if "sin empate" in sel_low or "dnb" in sel_low:
+            if away_low and away_low in sel_low:
+                return "outcome_dnb_away", existing_spec_str
+            return "outcome_dnb_home", existing_spec_str
+
+        if away_low and away_low in sel_low and (not home_low or home_low not in sel_low):
+            return "outcome_away", existing_spec_str
+        if home_low and home_low in sel_low:
+            return "outcome_home", existing_spec_str
+
+        return existing_key or "unknown", existing_spec_str
+
     # ---------- orchestration ----------
+    async def settle_due_user_bets(self, user_id: Optional[int] = None) -> Dict[str, Any]:
+        due = self.ledger.due_pending_user_bets(user_id=user_id)
+        counts: Dict[str, Any] = {
+            "checked": len(due),
+            "won": 0,
+            "lost": 0,
+            "void": 0,
+            "still_pending": 0,
+            "failed": 0,
+            "provider_blocked": False,
+        }
+        if not due:
+            return counts
+
+        remaining: List[Dict[str, Any]] = []
+        for b in due:
+            matched = self.ledger.find_settled_pick_for_user_bet(
+                b["sport"], b["match_id"], b.get("pick_key"), b["selection"]
+            )
+            if matched and matched.get("status") in ("won", "lost", "void"):
+                st = str(matched["status"])
+                self.ledger.settle_user_bet(
+                    b["id"],
+                    st,
+                    closing_odd=matched.get("closing_market_odds"),
+                    result_note=matched.get("result_note"),
+                    user_id=b.get("user_id"),
+                )
+                counts[st] += 1
+            else:
+                remaining.append(b)
+
+        if not remaining:
+            return counts
+
+        groups: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = {}
+        for b in remaining:
+            groups.setdefault((b["sport"], b["league"], b["match_id"]), []).append(b)
+
+        sem = asyncio.Semaphore(6)
+
+        async def work(client: httpx.AsyncClient, key: Tuple[str, str, int], bets: List[Dict[str, Any]]) -> None:
+            sport, league, mid = key
+            if sport == "nba":
+                path = f"{NBA_PATH}/summary?event={mid}"
+            else:
+                slug = LEAGUE_CATALOG[league].espn_slug if league in LEAGUE_CATALOG else None
+                if not slug:
+                    counts["still_pending"] += len(bets)
+                    return
+                path = f"{SOCCER_PATH}/{slug}/summary?event={mid}"
+            try:
+                data, blocked = await self._fetch_summary_cached(client, sem, sport, league, mid, path)
+                if data is None:
+                    if blocked:
+                        counts["provider_blocked"] = True
+                    for b in bets:
+                        if self._is_expired_pending(b.get("match_date")):
+                            self.ledger.settle_user_bet(
+                                b["id"], "void", result_note="Expirado sin resultado oficial (>72h)", user_id=b.get("user_id")
+                            )
+                            counts["void"] += 1
+                        else:
+                            counts["still_pending"] += 1
+                            counts["failed"] += 1
+                    return
+            except Exception:
+                counts["still_pending"] += len(bets)
+                counts["failed"] += len(bets)
+                return
+
+            for b in bets:
+                pk_key, spec_str = self._resolve_user_bet_pick_spec(b)
+                pseudo = {**b, "pick_key": pk_key, "spec": spec_str}
+                try:
+                    status, note = self._grade_nba(pseudo, data) if sport == "nba" else self._grade_football(pseudo, data)
+                except Exception:
+                    status, note = "pending", ""
+                if status == "pending":
+                    if self._is_expired_pending(b.get("match_date")):
+                        self.ledger.settle_user_bet(
+                            b["id"], "void", result_note="Expirado sin resultado oficial (>72h)", user_id=b.get("user_id")
+                        )
+                        counts["void"] += 1
+                    else:
+                        counts["still_pending"] += 1
+                    continue
+                close_odd = self._extract_closing_odd_from_summary(pseudo, data) if b.get("closing_odd") is None else None
+                self.ledger.settle_user_bet(
+                    b["id"],
+                    status,
+                    closing_odd=close_odd,
+                    result_note=note,
+                    user_id=b.get("user_id"),
+                )
+                counts[status] += 1
+
+        async with httpx.AsyncClient(verify=self._ssl, timeout=8.0) as client:
+            await asyncio.gather(*[work(client, k, v) for k, v in groups.items()])
+        return counts
+
     async def settle_due(self) -> Dict[str, int]:
         due = self.ledger.due_pending()
         groups: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = {}
@@ -317,14 +637,18 @@ class PicksSettlementService:
                     return
                 path = f"{SOCCER_PATH}/{slug}/summary?event={mid}"
             try:
-                r = await espn_get(client, path, sem=sem)
-                if r is None or r.status_code != 200:
-                    counts["still_pending"] += len(picks)
-                    counts["failed"] += len(picks)
-                    if r is not None and r.status_code == 403:
+                data, blocked = await self._fetch_summary_cached(client, sem, sport, league, mid, path)
+                if data is None:
+                    if blocked:
                         counts["provider_blocked"] = True
+                    for p in picks:
+                        if self._is_expired_pending(p.get("match_date")):
+                            self.ledger.set_result(p["id"], "void", "Expirado sin resultado oficial (>72h)")
+                            counts["void"] += 1
+                        else:
+                            counts["still_pending"] += 1
+                            counts["failed"] += 1
                     return
-                data = r.json()
             except Exception:
                 counts["still_pending"] += len(picks)
                 counts["failed"] += len(picks)
@@ -335,7 +659,11 @@ class PicksSettlementService:
                 except Exception:
                     status, note = "pending", ""
                 if status == "pending":
-                    counts["still_pending"] += 1
+                    if self._is_expired_pending(p.get("match_date")):
+                        self.ledger.set_result(p["id"], "void", "Expirado sin resultado oficial (>72h)")
+                        counts["void"] += 1
+                    else:
+                        counts["still_pending"] += 1
                     continue
                 close_odd = self._extract_closing_odd_from_summary(p, data) if p.get("closing_market_odds") is None else None
                 clv_val = compute_clv_pct(p.get("opening_market_odds"), close_odd) if close_odd is not None else None
@@ -344,4 +672,5 @@ class PicksSettlementService:
 
         async with httpx.AsyncClient(verify=self._ssl, timeout=8.0) as client:
             await asyncio.gather(*[work(client, k, v) for k, v in groups.items()])
+        await self.settle_due_user_bets()
         return counts

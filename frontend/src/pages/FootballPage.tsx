@@ -8,10 +8,12 @@ import {
   Radio,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EntityLogo } from "@/components/ui/EntityLogo";
 import {
   Select,
   SelectContent,
@@ -26,6 +28,7 @@ import {
   HeaderReveal,
   StaggerCard,
 } from "@/components/shared/MotionPrimitives";
+import { ResponsiveSheet } from "@/components/shared/ResponsiveSheet";
 import { SkeletonCard } from "@/components/shared/SkeletonCard";
 import {
   getLeagues,
@@ -68,6 +71,7 @@ export function FootballPage() {
   const [includeAbsences, setIncludeAbsences] = useState<boolean>(true);
   const [includeFinishedToday, setIncludeFinishedToday] =
     useState<boolean>(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const dateModeValue = isUpcomingMode
     ? "upcoming"
@@ -272,6 +276,44 @@ export function FootballPage() {
     setSearchParams(next, { replace: true });
   };
 
+  const groupedByLeague = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        leagueCode: string;
+        leagueName: string;
+        leagueLogo?: string | null;
+        matches: MatchReport[];
+        hasLive: boolean;
+      }
+    >();
+    for (const m of aggregated.matches) {
+      const existing = groups.get(m.league_code);
+      if (existing) {
+        existing.matches.push(m);
+        if (m.status_state === "in") existing.hasLive = true;
+        if (!existing.leagueLogo && m.league_logo) existing.leagueLogo = m.league_logo;
+      } else {
+        groups.set(m.league_code, {
+          leagueCode: m.league_code,
+          leagueName: m.league_name,
+          leagueLogo: m.league_logo,
+          matches: [m],
+          hasLive: m.status_state === "in",
+        });
+      }
+    }
+    return Array.from(groups.values()).sort(
+      (a, b) => Number(b.hasLive) - Number(a.hasLive)
+    );
+  }, [aggregated.matches]);
+
+  const activeFilterCount =
+    (leagueCode !== "ALL" ? 1 : 0) +
+    (!isUpcomingMode && selectedDate !== todayIso ? 1 : 0) +
+    (!includeAbsences ? 1 : 0) +
+    (includeFinishedToday ? 1 : 0);
+
   const handleRefresh = () => {
     if (isAllLeagues) {
       void Promise.all(allQueries.map((q) => q.refetch()));
@@ -290,8 +332,8 @@ export function FootballPage() {
                 {aggregated.title}
               </h1>
               {aggregated.liveCount > 0 ? (
-                <Badge variant="destructive" className="gap-1 text-[11px]">
-                  <Radio className="size-3 animate-pulse" />
+                <Badge variant="destructive" className="gap-1 rounded-lg text-[11px]">
+                  <Radio className="size-3 animate-pulse motion-reduce:animate-none" />
                   {aggregated.liveCount} en vivo
                 </Badge>
               ) : null}
@@ -330,45 +372,8 @@ export function FootballPage() {
         </section>
       </HeaderReveal>
 
-      <section aria-label="Filtros de competición y fecha" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            id="football-league-label"
-            className="text-xs font-medium text-muted-foreground"
-          >
-            Liga:
-          </span>
-          <div className="w-full max-w-[260px] sm:w-64">
-            <Select
-              value={leagueCode}
-              onValueChange={(val) => {
-                if (val) handleSelectLeague(val);
-              }}
-            >
-              <SelectTrigger
-                id="football-league-select"
-                aria-labelledby="football-league-label"
-              >
-                <SelectValue>
-                  {leagueCode === "ALL"
-                    ? "Todas las ligas"
-                    : (leagueOptions.find((l) => l.code === leagueCode)?.name ??
-                      leagueCode)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">Todas las ligas</SelectItem>
-                {leagueOptions.map((item) => (
-                  <SelectItem key={item.code} value={item.code}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <section aria-label="Filtros de competición y fecha" className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <HorizontalChipBar
               items={dateModeChips}
@@ -376,67 +381,155 @@ export function FootballPage() {
               onSelect={handleSelectDateMode}
               ariaLabel="Modo de fecha"
             />
-            <Badge
-              variant="outline"
-              className="min-h-7 font-mono text-[11px] tabular-nums"
-            >
+            <span className="inline-flex min-h-9 items-center rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
               {isUpcomingMode ? "Agenda abierta" : "Día exacto"}
-            </Badge>
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs text-muted-foreground transition-colors hover:border-foreground/20 hover:bg-secondary/60 sm:min-h-9">
-              <Calendar className="size-3.5 shrink-0" />
-              <span className="sr-only">Fecha exacta</span>
-              <input
-                type="date"
-                value={isUpcomingMode ? "" : selectedDate}
-                onChange={(e) => {
-                  const nextDate = e.target.value;
-                  if (nextDate) {
-                    setSelectedDate(nextDate);
-                    setIsUpcomingMode(false);
-                  }
-                }}
-                className="cursor-pointer bg-transparent font-mono text-base font-medium text-foreground outline-none sm:text-xs"
-              />
-            </label>
-
-            <button
-              type="button"
-              aria-pressed={includeAbsences}
-              onClick={() => setIncludeAbsences((prev) => !prev)}
-              className={cn(
-                "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors select-none active:scale-[0.985] sm:min-h-9",
-                includeAbsences
-                  ? "border-primary/65 bg-primary/14 text-primary"
-                  : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-secondary/60 hover:text-foreground"
-              )}
-            >
-              <ShieldCheck className="size-3.5" />
-              <span>Bajas WAR</span>
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={includeFinishedToday}
-              onClick={() => setIncludeFinishedToday((prev) => !prev)}
-              className={cn(
-                "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors select-none active:scale-[0.985] sm:min-h-9",
-                includeFinishedToday
-                  ? "border-primary/65 bg-primary/14 text-primary"
-                  : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-secondary/60 hover:text-foreground"
-              )}
-            >
-              {includeFinishedToday ? (
-                <CheckSquare className="size-3.5" />
-              ) : (
-                <Square className="size-3.5" />
-              )}
-              <span>Finalizados hoy</span>
-            </button>
-          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setFiltersOpen(true)}
+            className="min-h-11 gap-1.5 rounded-lg px-3 text-xs md:min-h-9"
+          >
+            <SlidersHorizontal className="size-3.5" />
+            <span>Filtros</span>
+            {activeFilterCount > 0 ? (
+              <span className="rounded-md bg-foreground/15 px-1.5 py-0.5 font-mono text-[11px] leading-none font-semibold text-foreground tabular-nums">
+                {activeFilterCount}
+              </span>
+            ) : null}
+          </Button>
         </div>
+
+        <ResponsiveSheet
+          open={filtersOpen}
+          onOpenChange={setFiltersOpen}
+          title="Filtros de fútbol"
+          description="Selecciona liga, fecha exacta, impacto de bajas o partidos finalizados."
+          className="sm:max-w-md"
+        >
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label
+                id="football-league-label"
+                htmlFor="football-league-select"
+                className="text-xs font-medium text-muted-foreground"
+              >
+                Liga
+              </label>
+              <Select
+                value={leagueCode}
+                onValueChange={(val) => {
+                  if (val) handleSelectLeague(val);
+                }}
+              >
+                <SelectTrigger
+                  id="football-league-select"
+                  aria-labelledby="football-league-label"
+                  className="w-full"
+                >
+                  <SelectValue>
+                    {leagueCode === "ALL"
+                      ? "Todas las ligas"
+                      : (leagueOptions.find((l) => l.code === leagueCode)?.name ??
+                        leagueCode)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">Todas las ligas</SelectItem>
+                  {leagueOptions.map((item) => (
+                    <SelectItem key={item.code} value={item.code}>
+                      {item.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                Fecha exacta
+              </span>
+              <label className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs text-muted-foreground transition-colors hover:border-foreground/20 hover:bg-secondary/60">
+                <Calendar className="size-3.5 shrink-0" />
+                <input
+                  type="date"
+                  value={isUpcomingMode ? "" : selectedDate}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    if (nextDate) {
+                      setSelectedDate(nextDate);
+                      setIsUpcomingMode(false);
+                    }
+                  }}
+                  className="w-full cursor-pointer bg-transparent font-mono text-sm font-medium text-foreground outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                aria-pressed={includeAbsences}
+                onClick={() => setIncludeAbsences((prev) => !prev)}
+                className={cn(
+                  "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors select-none active:scale-[0.985]",
+                  includeAbsences
+                    ? "border-foreground/30 bg-foreground/10 text-foreground"
+                    : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-secondary/60 hover:text-foreground"
+                )}
+              >
+                <ShieldCheck className="size-3.5" />
+                <span>Bajas</span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={includeFinishedToday}
+                onClick={() => setIncludeFinishedToday((prev) => !prev)}
+                className={cn(
+                  "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors select-none active:scale-[0.985]",
+                  includeFinishedToday
+                    ? "border-foreground/30 bg-foreground/10 text-foreground"
+                    : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-secondary/60 hover:text-foreground"
+                )}
+              >
+                {includeFinishedToday ? (
+                  <CheckSquare className="size-3.5" />
+                ) : (
+                  <Square className="size-3.5" />
+                )}
+                <span>Finalizados hoy</span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  handleSelectLeague("ALL");
+                  setSelectedDate(todayIso);
+                  setIsUpcomingMode(false);
+                  setIncludeAbsences(true);
+                  setIncludeFinishedToday(false);
+                }}
+              >
+                Restablecer
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setFiltersOpen(false)}
+              >
+                Aplicar
+              </Button>
+            </div>
+          </div>
+        </ResponsiveSheet>
       </section>
 
       {aggregated.isPending ? (
@@ -501,6 +594,40 @@ export function FootballPage() {
           ) : null}
           </section>
         </HeaderReveal>
+      ) : isAllLeagues ? (
+        <section
+          key={`${leagueCode}-${fromDate ?? "open"}-${includeAbsences}-${includeFinishedToday}`}
+          aria-label="Lista de partidos por liga"
+          className="space-y-6"
+        >
+          {groupedByLeague.map((group) => (
+            <div key={group.leagueCode} className="space-y-3">
+              <div className="sticky top-0 z-10 flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-background/95 px-3 py-2 backdrop-blur-sm md:top-14">
+                <div className="flex min-w-0 items-center gap-2">
+                  <EntityLogo
+                    src={group.leagueLogo}
+                    name={group.leagueName}
+                    kind="league"
+                    size={16}
+                  />
+                  <h2 className="truncate font-heading text-xs font-bold uppercase tracking-wide text-foreground">
+                    {group.leagueName}
+                  </h2>
+                </div>
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {group.matches.length} {group.matches.length === 1 ? "partido" : "partidos"}
+                </span>
+              </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                {group.matches.map((match, idx) => (
+                  <StaggerCard key={match.id} index={idx}>
+                    <MatchCard match={match} showLeagueBadge={false} />
+                  </StaggerCard>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
       ) : (
         <section
           key={`${leagueCode}-${fromDate ?? "open"}-${includeAbsences}-${includeFinishedToday}`}
@@ -509,7 +636,7 @@ export function FootballPage() {
         >
           {aggregated.matches.map((match, idx) => (
             <StaggerCard key={match.id} index={idx}>
-              <MatchCard match={match} showLeagueBadge={isAllLeagues} />
+              <MatchCard match={match} showLeagueBadge={false} />
             </StaggerCard>
           ))}
         </section>

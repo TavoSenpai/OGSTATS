@@ -1,5 +1,11 @@
 import type {
+  AIPickSelectRequest,
+  AIPickSelectResponse,
+  AuthMeResponse,
+  AuthUser,
   CapturePicksResponse,
+  CustomParlayBuildRequest,
+  CustomParlayBuildResponse,
   HealthResponse,
   LeagueItem,
   MatchPredictionsParams,
@@ -170,6 +176,7 @@ export async function apiFetch<T>(
     method,
     headers,
     body: serializedBody,
+    credentials: "include",
     signal,
   });
 
@@ -315,6 +322,8 @@ export function addUserTrackerBet(body: {
   selection: string;
   user_odd: number;
   stake_units?: number;
+  pick_key?: string | null;
+  spec?: Record<string, unknown> | null;
 }): Promise<{ id: number; ok: boolean }> {
   return apiFetch<{ id: number; ok: boolean }>("/api/reports/tracker", {
     method: "POST",
@@ -338,6 +347,73 @@ export function deleteUserTrackerBet(betId: number): Promise<{ ok: boolean }> {
   });
 }
 
+export function getAuthMe(signal?: AbortSignal): Promise<AuthMeResponse> {
+  return apiFetch<AuthMeResponse>("/api/auth/me", { signal });
+}
+
+export function loginWithGoogle(
+  credential: string
+): Promise<{ ok: boolean; user: AuthUser }> {
+  return apiFetch<{ ok: boolean; user: AuthUser }>("/api/auth/google", {
+    method: "POST",
+    body: { credential },
+  });
+}
+
+export function logoutSession(): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>("/api/auth/logout", {
+    method: "POST",
+  });
+}
+
+export function buildCustomParlay(
+  body: CustomParlayBuildRequest
+): Promise<CustomParlayBuildResponse> {
+  return apiFetch<CustomParlayBuildResponse>("/api/parlays/build", {
+    method: "POST",
+    body,
+    withTz: true,
+  });
+}
+
+export function addUserTrackerParlay(body: {
+  title: string;
+  stake_units: number;
+  legs: Array<{
+    sport: string;
+    league: string;
+    match_id: number;
+    home_team: string;
+    away_team: string;
+    match_date: string;
+    category: string;
+    market: string;
+    selection: string;
+    user_odd: number;
+    pick_key?: string | null;
+    spec?: Record<string, unknown> | null;
+  }>;
+}): Promise<{ parlay_group_id: string; ids: number[]; ok: boolean }> {
+  return apiFetch<{ parlay_group_id: string; ids: number[]; ok: boolean }>(
+    "/api/reports/tracker/parlay",
+    {
+      method: "POST",
+      body,
+    }
+  );
+}
+
+export function deleteUserTrackerParlay(
+  parlayGroupId: string
+): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(
+    `/api/reports/tracker/parlay/${encodeURIComponent(parlayGroupId)}`,
+    {
+      method: "DELETE",
+    }
+  );
+}
+
 export function getPastMatchStats(
   matchId: string | number,
   leagueCode?: string,
@@ -350,4 +426,15 @@ export function getPastMatchStats(
       signal,
     }
   );
+}
+
+export function aiSelectPicks(
+  body: AIPickSelectRequest,
+  signal?: AbortSignal
+): Promise<AIPickSelectResponse> {
+  return apiFetch<AIPickSelectResponse>("/api/picks/ai-select", {
+    method: "POST",
+    body: { ...body, tz: getUserTimeZone() },
+    signal: signal instanceof AbortSignal ? signal : undefined,
+  });
 }

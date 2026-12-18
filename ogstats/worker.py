@@ -60,8 +60,25 @@ async def run_capture(days_ahead: int = 1, concurrency: int = 2, delay_sec: floa
 
 
 async def run_settle() -> Dict[str, Any]:
-    """Settle every due pending pick; returns the exact counters from ``settle_due()``."""
-    return await _deps().settlement_service.settle_due()
+    """Settle every due pending pick and refresh the conviction meta-model if eligible."""
+    deps = _deps()
+    res = await deps.settlement_service.settle_due()
+    try:
+        from ogstats.engines.conviction_model import train_conviction_model
+
+        rows = deps.picks_ledger.get_settled_for_conviction()
+        train_res = train_conviction_model(rows)
+        res["conviction_model"] = {
+            "activated": train_res.activated,
+            "n": train_res.n,
+            "reason": train_res.reason,
+            "model_type": train_res.model_type,
+            "model_brier": train_res.model_brier,
+            "base_brier": train_res.base_brier,
+        }
+    except Exception:
+        pass
+    return res
 
 
 async def run_all(days_ahead: int = 1) -> Dict[str, Any]:

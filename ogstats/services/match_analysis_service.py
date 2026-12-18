@@ -23,9 +23,14 @@ from ogstats.engines import (
     PicksRecommendationEngine,
     LiveProgressionEngine,
 )
-from ogstats.engines.statistical_guards import compute_zscore_regression
+from ogstats.engines.statistical_guards import (
+    blend_recent_vs_baseline,
+    classify_match_script,
+    compute_zscore_regression,
+)
 from ogstats.infrastructure.repositories.knowledge_base import StatisticalKnowledgeRepository
 from ogstats.infrastructure.providers.open_sports_gateway import OpenSportsGateway
+from ogstats.services.ai_context_service import AIContextService
 
 
 class MatchAnalysisService:
@@ -34,10 +39,12 @@ class MatchAnalysisService:
         gateway: Optional[OpenSportsGateway] = None,
         repo: Optional[StatisticalKnowledgeRepository] = None,
         ledger: Optional[Any] = None,
+        ai_context_service: Optional[AIContextService] = None,
     ):
         self.ledger = ledger
         self.repo = repo or StatisticalKnowledgeRepository()
         self.gateway = gateway or OpenSportsGateway(knowledge_repo=self.repo)
+        self.ai_context_service = ai_context_service
         self.elo_engine = FootballEloEngine()
         self.goals_engine = GoalsPoissonEngine()
         self.corners_engine = CornersAnalyticsEngine()
@@ -278,8 +285,12 @@ class MatchAnalysisService:
         z_gh, damp_gh = compute_zscore_regression(h_rec_goals, tactical_lh, 0.85)
         z_ga, damp_ga = compute_zscore_regression(a_rec_goals, tactical_ma, 0.85)
         if manual_lambda_home is None:
+            if h_rec_goals:
+                tactical_lh = blend_recent_vs_baseline(sum(h_rec_goals) / len(h_rec_goals), tactical_lh, len(h_rec_goals), z_gh)
             tactical_lh *= damp_gh
         if manual_mu_away is None:
+            if a_rec_goals:
+                tactical_ma = blend_recent_vs_baseline(sum(a_rec_goals) / len(a_rec_goals), tactical_ma, len(a_rec_goals), z_ga)
             tactical_ma *= damp_ga
         h2h_records = (
             fixture.h2h_history
@@ -417,6 +428,22 @@ class MatchAnalysisService:
         )
 
         # 7. Actionable Quantitative Picks Recommendation Engine (with Market Edge & Calibration)
+        ctx_signal_dict: Optional[Dict[str, Any]] = None
+        if self.ai_context_service is not None and fixture.status_state == "pre":
+            try:
+                ctx_sig = self.ai_context_service.deterministic_signal(
+                    {
+                        "sport": "football",
+                        "match_id": fixture.match_id,
+                        "absences_impact": absence_comparison,
+                        "is_high_stakes": fixture.is_high_stakes,
+                        "is_b2b": False,
+                    }
+                )
+                ctx_signal_dict = ctx_sig.model_dump()
+            except Exception:
+                ctx_signal_dict = None
+
         recommended_picks = self.picks_engine.generate_match_picks(
             home_team=home_prof.name,
             away_team=away_prof.name,
@@ -447,6 +474,7 @@ class MatchAnalysisService:
             home_recent_games=fixture.home_recent_games,
             away_recent_games=fixture.away_recent_games,
             live_progression=live_progression_payload,
+            context_alert=ctx_signal_dict,
         )
 
         local_d_str = fixture.local_date
@@ -489,6 +517,15 @@ class MatchAnalysisService:
                 model_picks=recommended_picks,
             )
 
+        match_script, script_confidence = classify_match_script(
+            xg_h=float(active_prediction["expected_goals"]["home"]),
+            xg_a=float(active_prediction["expected_goals"]["away"]),
+            elo_diff=float(home_prof.elo_rating) - float(away_prof.elo_rating),
+            corners_h=float((active_corners.get("expected") or {}).get("home", 0.0)),
+            corners_a=float((active_corners.get("expected") or {}).get("away", 0.0)),
+            rigor_index=float((active_cards.get("referee") or {}).get("rigor_index", 1.0)),
+        )
+
         return {
             "id": fixture.id,
             "league_code": code,
@@ -496,6 +533,8 @@ class MatchAnalysisService:
             "league_logo": fixture.league_logo,
             "stage": fixture.stage,
             "status_state": fixture.status_state,
+            "match_script": match_script,
+            "script_confidence": script_confidence,
             "final_score": final_score_payload,
             "final_stats": final_stats_payload,
             "settled_picks": settled_picks_payload,
@@ -622,6 +661,28 @@ class MatchAnalysisService:
                     if odds_map and hasattr(self.ledger, "update_closing_odds"):
                         self.ledger.update_closing_odds("football", mid, odds_map)
                     continue
+                def _build_fb_features(pk_obj: Dict[str, Any]) -> Dict[str, Any]:
+                    elo_blk = r.get("elo_ratings") or {}
+                    pred_blk = r.get("prediction") or {}
+                    xg_blk = pred_blk.get("expected_goals") or {}
+                    unc_blk = pred_blk.get("uncertainty") or {}
+                    corn_exp = (r.get("corners") or {}).get("expected") or {}
+                    card_ref = (r.get("cards") or {}).get("referee") or {}
+                    abs_sh = (r.get("absences_impact") or {}).get("probability_shifts_pp") or {}
+                    emp_c = pk_obj.get("empirical_confluence") or {}
+                    return {
+                        "elo_diff": round(float(elo_blk.get("home") or 0.0) - float(elo_blk.get("away") or 0.0), 1),
+                        "xg_total": round(float(xg_blk.get("total") or 2.6), 3),
+                        "mc_entropy": round(float(unc_blk.get("score_entropy") or 0.72), 3),
+                        "corners_total": round(float(corn_exp.get("total") or 9.5), 2),
+                        "ref_rigor": round(float(card_ref.get("rigor_index") or 1.0), 2),
+                        "absences_shift_pp": round(max(abs(float(abs_sh.get("home_win_pp") or 0.0)), abs(float(abs_sh.get("away_win_pp") or 0.0))), 2),
+                        "recent_hits_rate": round(float(emp_c["recent_rate"]), 4) if emp_c.get("recent_rate") is not None else 0.55,
+                        "h2h_rate": round(float(emp_c["h2h_rate"]), 4) if emp_c.get("h2h_rate") is not None else 0.5,
+                        "zscore_max": round(float(r.get("script_confidence") or 0.0), 3),
+                        "market_edge": round(float(pk_obj.get("edge_pct") or 0.0), 2),
+                    }
+
                 official_picks = [
                     {
                         "id": pk["id"], "category": pk["category"], "market": pk["market_label"],
@@ -630,6 +691,7 @@ class MatchAnalysisService:
                         "fair_odd": pk["fair_odd"], "confidence": pk["confidence_label"],
                         "published": True,
                         "opening_market_odds": odds_map.get(str(pk["id"])),
+                        "features_json": _build_fb_features(pk),
                     }
                     for pk in r["recommended_picks"]
                     if pk.get("is_official")
@@ -642,6 +704,7 @@ class MatchAnalysisService:
                         "fair_odd": pk["fair_odd"], "confidence": pk["confidence_label"],
                         "published": False,
                         "opening_market_odds": odds_map.get(str(pk["id"])),
+                        "features_json": _build_fb_features(pk),
                     }
                     for pk in r["recommended_picks"]
                     if not pk.get("is_official")

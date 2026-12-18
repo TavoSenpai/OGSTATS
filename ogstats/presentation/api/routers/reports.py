@@ -1,11 +1,12 @@
 """Pick performance reports: capture, settle, and aggregate in-app statistics."""
 
 import hmac
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from ogstats.core.auth import get_current_user
 from ogstats.core.config import settings
 from ogstats.presentation.api.dependencies import picks_ledger, settlement_service
 from ogstats.worker import run_capture
@@ -42,10 +43,12 @@ async def picks_report(
     days: Optional[int] = Query(None, ge=1, le=3650),
     auto_settle: bool = True,
     published_only: bool = Query(True, description="Exclude shadow-mode picks from published metrics"),
+    include_shadow: Optional[bool] = Query(None, description="Include shadow/pruned picks (overrides published_only when set)"),
 ):
     # AUTO_SETTLE_ON_READ=false (cron-driven production) keeps `settlement: null` without calling the provider.
     settled = await settlement_service.settle_due() if (auto_settle and settings.AUTO_SETTLE_ON_READ) else None
-    report = picks_ledger.build_report(sport, league, days, published_only=published_only)
+    effective_published_only = (not include_shadow) if include_shadow is not None else published_only
+    report = picks_ledger.build_report(sport, league, days, published_only=effective_published_only)
     report["settlement"] = settled
     return report
 
@@ -73,6 +76,8 @@ class UserBetCreate(BaseModel):
     selection: str
     user_odd: float = Field(..., gt=1.01)
     stake_units: float = Field(1.0, gt=0.05, le=100.0)
+    pick_key: Optional[str] = None
+    spec: Optional[Dict[str, Any]] = None
 
 
 class UserBetSettle(BaseModel):
@@ -80,28 +85,81 @@ class UserBetSettle(BaseModel):
     closing_odd: Optional[float] = Field(None, gt=1.01)
 
 
+class UserParlayCreate(BaseModel):
+    title: str = Field(..., min_length=2, max_length=120)
+    stake_units: float = Field(1.0, gt=0.05, le=100.0)
+    legs: List[UserBetCreate] = Field(..., min_length=2, max_length=6)
+
+
 @router.get("/tracker")
-async def get_user_tracker():
-    return picks_ledger.get_user_tracker_summary()
+async def get_user_tracker(
+    auto_settle: bool = True,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(get_current_user),
+):
+    uid = int(user["id"])
+    if auto_settle and settings.AUTO_SETTLE_ON_READ:
+        await settlement_service.settle_due_user_bets(user_id=uid)
+    return picks_ledger.get_user_tracker_summary(user_id=uid, limit=limit, offset=offset)
 
 
 @router.post("/tracker")
-async def add_user_tracker_bet(payload: UserBetCreate):
-    bet_id = picks_ledger.add_user_bet(payload.model_dump())
+async def add_user_tracker_bet(
+    payload: UserBetCreate,
+    user: dict = Depends(get_current_user),
+):
+    bet_id = picks_ledger.add_user_bet(payload.model_dump(), user_id=int(user["id"]))
     return {"id": bet_id, "ok": True}
 
 
 @router.patch("/tracker/{bet_id}")
-async def settle_user_tracker_bet(bet_id: int, payload: UserBetSettle):
-    ok = picks_ledger.settle_user_bet(bet_id, payload.status, closing_odd=payload.closing_odd)
+async def settle_user_tracker_bet(
+    bet_id: int,
+    payload: UserBetSettle,
+    user: dict = Depends(get_current_user),
+):
+    ok = picks_ledger.settle_user_bet(
+        bet_id,
+        payload.status,
+        closing_odd=payload.closing_odd,
+        user_id=int(user["id"]),
+    )
     if not ok:
         raise HTTPException(status_code=404, detail="Bet not found")
     return {"ok": True}
 
 
 @router.delete("/tracker/{bet_id}")
-async def delete_user_tracker_bet(bet_id: int):
-    ok = picks_ledger.delete_user_bet(bet_id)
+async def delete_user_tracker_bet(
+    bet_id: int,
+    user: dict = Depends(get_current_user),
+):
+    ok = picks_ledger.delete_user_bet(bet_id, user_id=int(user["id"]))
     if not ok:
         raise HTTPException(status_code=404, detail="Bet not found")
+    return {"ok": True}
+
+
+@router.post("/tracker/parlay")
+async def add_user_tracker_parlay(
+    payload: UserParlayCreate,
+    user: dict = Depends(get_current_user),
+):
+    return picks_ledger.add_user_parlay(
+        user_id=int(user["id"]),
+        title=payload.title,
+        stake_units=payload.stake_units,
+        legs=[leg.model_dump() for leg in payload.legs],
+    )
+
+
+@router.delete("/tracker/parlay/{parlay_group_id}")
+async def delete_user_tracker_parlay(
+    parlay_group_id: str,
+    user: dict = Depends(get_current_user),
+):
+    ok = picks_ledger.delete_user_parlay(parlay_group_id, user_id=int(user["id"]))
+    if not ok:
+        raise HTTPException(status_code=404, detail="Parlay not found")
     return {"ok": True}

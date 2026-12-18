@@ -9,9 +9,11 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EntityLogo } from "@/components/ui/EntityLogo";
+import { TermHelpBadge } from "@/components/ui/TermHelpBadge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RecentMatchesAccordion } from "@/components/shared/RecentMatchesAccordion";
 import { ResponsiveSheet } from "@/components/shared/ResponsiveSheet";
+import { TrackerSaveControl } from "@/components/shared/TrackerSaveControl";
 import {
   formatAmericanOdd,
   formatDecimalOdd,
@@ -125,7 +127,7 @@ export function NbaGameCard({ game }: NbaGameCardProps) {
               </p>
             </div>
             <p className="font-mono text-xs text-muted-foreground tabular-nums">
-              {game.home.record || "--"} · ORtg {game.ratings.home_off.toFixed(1)}
+              {game.home.record || "--"} · Ataque {game.ratings.home_off.toFixed(1)}
             </p>
           </div>
 
@@ -167,7 +169,7 @@ export function NbaGameCard({ game }: NbaGameCardProps) {
               <EntityLogo src={game.away_logo} name={awayName} size={20} />
             </div>
             <p className="font-mono text-xs text-muted-foreground tabular-nums">
-              ORtg {game.ratings.away_off.toFixed(1)} · {game.away.record || "--"}
+              Ataque {game.ratings.away_off.toFixed(1)} · {game.away.record || "--"}
             </p>
           </div>
         </div>
@@ -176,12 +178,12 @@ export function NbaGameCard({ game }: NbaGameCardProps) {
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-foreground">
               {homeShort}{" "}
-              <strong className="font-mono text-primary tabular-nums">
+              <strong className="font-mono text-prob-home tabular-nums">
                 {game.analysis.win_probability.home_pct}
               </strong>
             </span>
             <span className="font-medium text-foreground">
-              <strong className="font-mono text-signal-info tabular-nums">
+              <strong className="font-mono text-prob-away tabular-nums">
                 {game.analysis.win_probability.away_pct}
               </strong>{" "}
               {awayShort}
@@ -342,6 +344,21 @@ export function NbaGameCard({ game }: NbaGameCardProps) {
                     </div>
                   </div>
 
+                  <TrackerSaveControl
+                    sport="nba"
+                    league="NBA"
+                    matchId={game.id}
+                    homeTeam={homeName}
+                    awayTeam={awayName}
+                    matchDate={game.date}
+                    category={pick.market}
+                    market={pick.market}
+                    selection={pick.selection}
+                    userOdd={Number(pick.fair_odd ?? 1.8)}
+                    pickKey={pick.id}
+                    compact
+                  />
+
                   {pick.trend_dots && pick.trend_dots.length > 0 ? (
                     <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                       <div className="flex items-center gap-1" aria-hidden="true">
@@ -350,7 +367,7 @@ export function NbaGameCard({ game }: NbaGameCardProps) {
                             key={idx}
                             className={cn(
                               "size-2 rounded-full",
-                              dot > 0 ? "bg-signal-positive" : "bg-signal-live/75"
+                              dot > 0 ? "bg-signal-positive" : "bg-signal-negative/75"
                             )}
                           />
                         ))}
@@ -471,7 +488,11 @@ export function NbaGameCard({ game }: NbaGameCardProps) {
                   Récord: <strong className="text-foreground">{game.home.record || "--"}</strong>
                 </p>
                 <p className="text-muted-foreground">
-                  Rating Ofensivo:{" "}
+                  <span className="inline-flex items-center gap-1">
+                    <span>Ataque</span>
+                    <TermHelpBadge term="ataque_nba" />
+                  </span>
+                  :{" "}
                   <strong className="text-foreground">
                     {game.ratings.home_off.toFixed(1)}
                   </strong>
@@ -490,7 +511,11 @@ export function NbaGameCard({ game }: NbaGameCardProps) {
                   Récord: <strong className="text-foreground">{game.away.record || "--"}</strong>
                 </p>
                 <p className="text-muted-foreground">
-                  Rating Ofensivo:{" "}
+                  <span className="inline-flex items-center gap-1">
+                    <span>Ataque</span>
+                    <TermHelpBadge term="ataque_nba" />
+                  </span>
+                  :{" "}
                   <strong className="text-foreground">
                     {game.ratings.away_off.toFixed(1)}
                   </strong>

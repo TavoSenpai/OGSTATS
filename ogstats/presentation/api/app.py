@@ -1,5 +1,6 @@
 """Application factory for OGSTATS FastAPI server and Web Dashboard."""
 
+from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
@@ -12,7 +13,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from ogstats.core.config import settings
 from ogstats.presentation.api.limiter import limiter
-from ogstats.presentation.api.routers import health, leagues, matches, nba, overview, players, reports, simulator
+from ogstats.presentation.api.routers import auth, health, leagues, matches, nba, overview, parlays, players, reports, simulator
 
 logger = logging.getLogger("ogstats.api")
 
@@ -21,11 +22,12 @@ WEB_DIST_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
 
 CSP_POLICY = (
     "default-src 'self'; "
-    "img-src 'self' data: https://a.espncdn.com https://crests.football-data.org; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "img-src 'self' data: https://a.espncdn.com https://crests.football-data.org https://lh3.googleusercontent.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; "
     "font-src 'self' https://fonts.gstatic.com; "
-    "script-src 'self'; "
-    "connect-src 'self'; "
+    "script-src 'self' https://accounts.google.com/gsi/client; "
+    "frame-src https://accounts.google.com; "
+    "connect-src 'self' https://accounts.google.com; "
     "frame-ancestors 'none'"
 )
 
@@ -139,6 +141,48 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_security_headers)
 
 
+class CSRFOriginMiddleware:
+    """Block cross-site mutating requests carrying a session cookie when Origin does not match ALLOWED_ORIGINS."""
+
+    _MUTATING_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = str(scope.get("method") or "").upper()
+        if method in self._MUTATING_METHODS:
+            headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+            cookie_hdr = headers.get("cookie", "")
+            origin = headers.get("origin", "").strip()
+            if "ogstats_session=" in cookie_hdr and origin:
+                allowed = {o.rstrip("/").lower() for o in settings.allowed_origins_list if o}
+                if allowed and "*" not in allowed and origin.rstrip("/").lower() not in allowed:
+                    resp = JSONResponse(status_code=403, content={"detail": "CSRF origin rejected"})
+                    await resp(scope, receive, send)
+                    return
+
+        await self.app(scope, receive, send)
+
+
+@asynccontextmanager
+async def _app_lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        try:
+            from ogstats.presentation.api.dependencies import picks_ledger
+
+            if hasattr(picks_ledger, "close"):
+                picks_ledger.close()
+        except Exception:
+            pass
+
+
 def create_app() -> FastAPI:
     is_prod = settings.is_production
     application = FastAPI(
@@ -152,6 +196,7 @@ def create_app() -> FastAPI:
         docs_url=None if is_prod else "/docs",
         redoc_url=None if is_prod else "/redoc",
         openapi_url=None if is_prod else "/openapi.json",
+        lifespan=_app_lifespan,
     )
 
     application.state.limiter = limiter
@@ -163,20 +208,24 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
     application.add_middleware(SlowAPIMiddleware)
+    application.add_middleware(CSRFOriginMiddleware)
     application.add_middleware(MaxBodySizeMiddleware)
 
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins_list,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization", "X-Admin-Token"],
     )
     application.add_middleware(SecurityHeadersMiddleware)
 
     # 1. Include modular domain routers first (/api/*)
     application.include_router(health.router)
+    application.include_router(auth.router)
     application.include_router(overview.router)
+    application.include_router(overview.picks_ai_router)
+    application.include_router(parlays.router)
     application.include_router(leagues.router)
     application.include_router(matches.router)
     application.include_router(players.router)

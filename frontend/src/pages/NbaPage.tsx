@@ -165,12 +165,9 @@ export function NbaPage() {
               onSelect={handleSelectDateMode}
               ariaLabel="Modo de fecha NBA"
             />
-            <Badge
-              variant="outline"
-              className="min-h-7 font-mono text-[11px] tabular-nums"
-            >
+            <span className="inline-flex min-h-9 items-center rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
               {isUpcomingMode ? "Agenda abierta" : "Día exacto"}
-            </Badge>
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -199,7 +196,7 @@ export function NbaPage() {
               className={cn(
                 "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors select-none active:scale-[0.985] sm:min-h-9",
                 includeFinishedToday
-                  ? "border-primary/65 bg-primary/14 text-primary"
+                  ? "border-foreground/30 bg-foreground/10 text-foreground"
                   : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-secondary/60 hover:text-foreground"
               )}
             >

@@ -392,6 +392,21 @@ class NBAService:
                         if nba_odds_map and hasattr(self.ledger, "update_closing_odds"):
                             self.ledger.update_closing_odds("nba", mid, nba_odds_map)
                     else:
+                        def _build_nba_features(pk_obj: Dict[str, Any]) -> Dict[str, Any]:
+                            proj = analysis.get("projected_score") or {}
+                            return {
+                                "elo_diff": round(float(analysis.get("expected_margin") or 0.0), 2),
+                                "xg_total": round(float(proj.get("total") or 224.0), 2),
+                                "mc_entropy": 0.72,
+                                "corners_total": 0.0,
+                                "ref_rigor": 1.0,
+                                "absences_shift_pp": 0.0,
+                                "recent_hits_rate": round(float((hs.get("l10_win_pct") or 0.5)), 3),
+                                "h2h_rate": round(float((as_.get("l10_win_pct") or 0.5)), 3),
+                                "zscore_max": 0.0,
+                                "market_edge": round(float(pk_obj.get("ev_pct") or 0.0), 2),
+                            }
+
                         official_picks = [
                             {
                                 **pk,
@@ -399,6 +414,7 @@ class NBAService:
                                 "confidence": pk.get("confidence_label") or "Media-Alta",
                                 "published": True,
                                 "opening_market_odds": nba_odds_map.get(str(pk["id"])),
+                                "features_json": _build_nba_features(pk),
                             }
                             for pk in analysis["picks"]
                             if pk.get("is_official")
@@ -410,6 +426,7 @@ class NBAService:
                                 "confidence": pk.get("confidence_label") or "Sombra",
                                 "published": False,
                                 "opening_market_odds": nba_odds_map.get(str(pk["id"])),
+                                "features_json": _build_nba_features(pk),
                             }
                             for pk in analysis["picks"]
                             if not pk.get("is_official")

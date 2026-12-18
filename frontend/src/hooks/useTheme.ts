@@ -27,7 +27,7 @@ export function useTheme() {
     document.documentElement.classList.toggle("dark", isDark);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute("content", isDark ? "#07080A" : "#F7F7F8");
+      metaTheme.setAttribute("content", isDark ? "#0E141E" : "#F4F7FA");
     }
     try {
       window.localStorage.setItem(STORAGE_KEY, theme);

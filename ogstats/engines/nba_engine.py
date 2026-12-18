@@ -3,6 +3,7 @@
 import math
 from typing import AbstractSet, Any, Dict, List, Optional
 
+from ogstats.core.config import settings
 from ogstats.engines.calibration import (
     HierarchicalPlattCalibrator,
     blend_logit_probabilities,
@@ -490,8 +491,16 @@ class NBAEngine:
                 })
 
         picks.sort(key=lambda p: (1 if p["is_official"] else 0, p["confluence_score"], p["score"]), reverse=True)
+        low_odd_thr = float(settings.LOW_ODD_THRESHOLD)
+        high_risk_odd = float(settings.HIGH_RISK_MIN_ODD)
         for p in picks:
             p["probability"] = round(p.pop("score"), 4)
+            f_odd = float(p.get("fair_odd") or 9.0)
+            p["risk_tier"] = (
+                "alto"
+                if (f_odd >= high_risk_odd or float(p["probability"]) < 0.52)
+                else ("conservador" if f_odd < low_odd_thr or float(p["probability"]) >= 0.69 else "equilibrado")
+            )
             if is_shadow_pick("nba", str(p.get("category") or ""), float(p["probability"])):
                 p["is_official"] = False
                 p["published"] = False
@@ -503,6 +512,159 @@ class NBAEngine:
             if tc:
                 p["home_recent_matches"] = (tc.get("home") or {}).get("matches") or []
                 p["away_recent_matches"] = (tc.get("away") or {}).get("matches") or []
+
+        # F24A: Ensure every NBA game with clear edge exposes one coherent high-risk line (>= HIGH_RISK_MIN_ODD, prob >= 0.42)
+        if not any(p.get("risk_tier") == "alto" for p in picks):
+            hr_pick: Optional[Dict[str, Any]] = None
+            if abs(eff_margin) >= 3.0:
+                hr_side = "home" if eff_margin >= 0 else "away"
+                # Shift line ~2 pts harder than projected margin -> prob typically 0.43-0.49 (fair odd ~2.04-2.32)
+                hr_line = _half(-eff_margin - 1.5) if hr_side == "home" else _half(-eff_margin + 1.5)
+                p_hr_raw = (1.0 - _phi((-hr_line - eff_margin) / MARGIN_SD)) if hr_side == "home" else _phi((-hr_line - eff_margin) / MARGIN_SD)
+                if p_hr_raw < 0.42:
+                    hr_line = _half(-eff_margin - 0.5) if hr_side == "home" else _half(-eff_margin + 0.5)
+                    p_hr_raw = (1.0 - _phi((-hr_line - eff_margin) / MARGIN_SD)) if hr_side == "home" else _phi((-hr_line - eff_margin) / MARGIN_SD)
+                p_hr = round(max(0.05, min(0.94, p_hr_raw)), 4)
+                odd_hr = _odd(p_hr)
+                if 0.42 <= p_hr <= (1.0 / high_risk_odd) and odd_hr >= high_risk_odd:
+                    hr_disp = hr_line if hr_side == "home" else -hr_line
+                    hr_team_sh = home["short"] if hr_side == "home" else away["short"]
+                    hr_conf = _nba_confluence(p_hr, hr_side, "Hándicap", True)
+                    _hr_sp_stat = lambda g, v=hr_disp: (
+                        f"Margen {int(g.get('team_score', 0)) - int(g.get('opp_score', 0)):+d} "
+                        f"({'cubre' if (int(g.get('team_score', 0)) - int(g.get('opp_score', 0)) + v) > 0 else 'no cubre'})"
+                    )
+                    hr_rec, hr_dots = _nba_recent(
+                        h_rec if hr_side == "home" else a_rec,
+                        lambda g, v=hr_disp: (int(g.get("team_score", 0)) - int(g.get("opp_score", 0)) + v) > 0,
+                        stat_fn=_hr_sp_stat,
+                    )
+                    hr_pick = {
+                        "id": "nba_spread_hr",
+                        "category": "Hándicap",
+                        "spec": {"kind": "spread", "side": hr_side, "line": hr_line},
+                        "market": "Hándicap Exigente",
+                        "selection": f"{hr_team_sh} {hr_disp:+.1f}",
+                        "probability": p_hr,
+                        "raw_probability": round(p_hr_raw, 4),
+                        "probability_pct": f"{p_hr * 100:.1f}%",
+                        "fair_odd": odd_hr,
+                        "american_odd": _american_odd(p_hr),
+                        "pick_profile": "plus_money",
+                        "risk_tier": "alto",
+                        "confluence_score": max(60.0, hr_conf),
+                        "is_official": False,
+                        "published": False,
+                        "confidence_label": "Mayor riesgo",
+                        "trend_dots": hr_dots or None,
+                        "trend_label": f"{sum(hr_dots)}/{len(hr_dots)} recientes" if hr_dots else None,
+                        "recent_matches": hr_rec,
+                        "team_comparison": _nba_team_comparison(
+                            f"Hándicap {hr_disp:+.1f}",
+                            lambda g, v=hr_disp: (int(g.get("team_score", 0)) - int(g.get("opp_score", 0)) + v) > 0,
+                            lambda g, v=hr_disp: (int(g.get("team_score", 0)) - int(g.get("opp_score", 0)) + (-v)) > 0,
+                            stat_fn=lambda g: f"Margen {int(g.get('team_score', 0)) - int(g.get('opp_score', 0)):+d}",
+                            home_condition=f"Cubrió {hr_disp:+.1f}" if hr_side == "home" else f"No cubrió {-hr_disp:+.1f}",
+                            away_condition=f"No cubrió {-hr_disp:+.1f}" if hr_side == "home" else f"Cubrió {hr_disp:+.1f}",
+                        ),
+                    }
+            if hr_pick is None:
+                hr_tot_side = "over" if lean_over else "under"
+                hr_tot_line = _half(t_mean + 2.0) if hr_tot_side == "over" else _half(t_mean - 2.0)
+                p_hr_raw = (1.0 - _phi((hr_tot_line - t_mean) / TOTAL_SD)) if hr_tot_side == "over" else _phi((hr_tot_line - t_mean) / TOTAL_SD)
+                if p_hr_raw < 0.42:
+                    hr_tot_line = _half(t_mean + 1.0) if hr_tot_side == "over" else _half(t_mean - 1.0)
+                    p_hr_raw = (1.0 - _phi((hr_tot_line - t_mean) / TOTAL_SD)) if hr_tot_side == "over" else _phi((hr_tot_line - t_mean) / TOTAL_SD)
+                p_hr = round(max(0.05, min(0.94, p_hr_raw)), 4)
+                odd_hr = _odd(p_hr)
+                if 0.42 <= p_hr <= (1.0 / high_risk_odd) and odd_hr >= high_risk_odd:
+                    hr_conf = _nba_confluence(p_hr, hr_tot_side, "Total", True)
+                    hr_rec, hr_dots = _nba_recent(
+                        combined_rec,
+                        lambda g, l=hr_tot_line, s=hr_tot_side: (int(g.get("total", 0)) > l) if s == "over" else (int(g.get("total", 0)) < l),
+                        stat_fn=lambda g: f"{int(g.get('total', 0))} pts",
+                    )
+                    hr_pick = {
+                        "id": "nba_total_hr",
+                        "category": "Total",
+                        "spec": {"kind": "total", "side": hr_tot_side, "line": hr_tot_line},
+                        "market": "Total Exigente",
+                        "selection": f"{'Más' if hr_tot_side == 'over' else 'Menos'} de {hr_tot_line}",
+                        "probability": p_hr,
+                        "raw_probability": round(p_hr_raw, 4),
+                        "probability_pct": f"{p_hr * 100:.1f}%",
+                        "fair_odd": odd_hr,
+                        "american_odd": _american_odd(p_hr),
+                        "pick_profile": "plus_money",
+                        "risk_tier": "alto",
+                        "confluence_score": max(60.0, hr_conf),
+                        "is_official": False,
+                        "published": False,
+                        "confidence_label": "Mayor riesgo",
+                        "trend_dots": hr_dots or None,
+                        "trend_label": f"{sum(hr_dots)}/{len(hr_dots)} recientes" if hr_dots else None,
+                        "recent_matches": hr_rec,
+                        "team_comparison": _nba_team_comparison(
+                            f"Total {hr_tot_line} pts",
+                            lambda g, l=hr_tot_line, s=hr_tot_side: (int(g.get("total", 0)) > l) if s == "over" else (int(g.get("total", 0)) < l),
+                            lambda g, l=hr_tot_line, s=hr_tot_side: (int(g.get("total", 0)) > l) if s == "over" else (int(g.get("total", 0)) < l),
+                            stat_fn=lambda g: f"{int(g.get('total', 0))} pts",
+                        ),
+                    }
+            if hr_pick is not None:
+                if nba_reg_tag:
+                    hr_pick["evidence_tags"] = [nba_reg_tag]
+                tc_hr = hr_pick.get("team_comparison")
+                if tc_hr:
+                    hr_pick["home_recent_matches"] = (tc_hr.get("home") or {}).get("matches") or []
+                    hr_pick["away_recent_matches"] = (tc_hr.get("away") or {}).get("matches") or []
+                picks.append(hr_pick)
+
+        # Coherent value_alternative for NBA picks with fair_odd < LOW_ODD_THRESHOLD
+        for p in picks:
+            if float(p.get("fair_odd") or 9.0) >= low_odd_thr:
+                continue
+            alt_cands = [
+                c for c in picks
+                if c.get("id") != p.get("id")
+                and float(c.get("fair_odd") or 0.0) >= low_odd_thr
+                and float(c.get("probability") or 0.0) >= 0.44
+            ]
+            # For low-odd ML favorite, also synthesize a tighter spread line from the Normal margin model
+            if p.get("id") == "nba_ml":
+                ml_side = (p.get("spec") or {}).get("side", "home")
+                alt_line = _half(-eff_margin)
+                if (ml_side == "home" and alt_line < -1.0) or (ml_side == "away" and alt_line > 1.0):
+                    p_cov = (1.0 - _phi((-alt_line - eff_margin) / MARGIN_SD)) if ml_side == "home" else _phi((-alt_line - eff_margin) / MARGIN_SD)
+                    if 0.44 <= p_cov <= (1.0 / low_odd_thr):
+                        team_sh = home["short"] if ml_side == "home" else away["short"]
+                        line_disp = alt_line if ml_side == "home" else -alt_line
+                        alt_cands.insert(0, {
+                            "id": "nba_spread_alt",
+                            "category": "Hándicap",
+                            "market": "Hándicap Exigente",
+                            "selection": f"{team_sh} {line_disp:+.1f}",
+                            "probability": round(p_cov, 4),
+                            "probability_pct": f"{p_cov * 100:.1f}%",
+                            "fair_odd": _odd(p_cov),
+                            "american_odd": _american_odd(p_cov),
+                            "spec": {"kind": "spread", "side": ml_side, "line": alt_line},
+                            "rationale": f"Margen proyectado {eff_margin:+.1f} pts frente a línea más exigente.",
+                        })
+            if alt_cands:
+                alt = alt_cands[0]
+                p["value_alternative"] = {
+                    "pick_key": str(alt.get("id") or ""),
+                    "category": str(alt.get("category") or ""),
+                    "spec": alt.get("spec"),
+                    "selection": alt["selection"],
+                    "market_label": alt.get("market") or alt.get("market_label") or "",
+                    "probability": alt["probability"],
+                    "probability_pct": alt["probability_pct"],
+                    "fair_odd": alt["fair_odd"],
+                    "american_odd": alt.get("american_odd"),
+                    "rationale": alt.get("rationale", ""),
+                }
 
         return {
             "projected_score": {"home": round(proj_h, 1), "away": round(proj_a, 1), "total": round(eff_total, 1)},

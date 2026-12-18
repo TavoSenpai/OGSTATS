@@ -2,6 +2,7 @@
 
 from typing import AbstractSet, Any, Dict, List, Optional
 
+from ogstats.core.config import settings
 from ogstats.engines.calibration import (
     HierarchicalPlattCalibrator,
     blend_logit_probabilities,
@@ -12,7 +13,10 @@ from ogstats.engines.statistical_guards import (
     MIN_PUBLISHED_PROB,
     apply_temperature_scaling,
     are_picks_redundant,
+    are_picks_script_incoherent,
+    classify_match_script,
     compute_cross_market_bonus,
+    compute_script_alignment_adjustment,
     is_shadow_pick,
 )
 
@@ -39,11 +43,35 @@ class PicksRecommendationEngine:
 
     @staticmethod
     def _classify_pick_profile(fair_odd: float) -> str:
-        if fair_odd < 1.45:
+        if fair_odd < settings.LOW_ODD_THRESHOLD:
             return "anchor"
-        if fair_odd < 2.00:
+        if fair_odd < settings.HIGH_RISK_MIN_ODD:
             return "balanced"
         return "plus_money"
+
+    @staticmethod
+    def _classify_risk_tier(fair_odd: float, prob: float) -> str:
+        if fair_odd >= settings.HIGH_RISK_MIN_ODD or prob < 0.52:
+            return "alto"
+        if fair_odd < settings.LOW_ODD_THRESHOLD or prob >= 0.69:
+            return "conservador"
+        return "equilibrado"
+
+    @classmethod
+    def _build_value_alt(cls, alt: Dict[str, Any]) -> Dict[str, Any]:
+        alt_p = float(alt.get("probability") or 0.0)
+        return {
+            "pick_key": str(alt.get("id") or ""),
+            "category": str(alt.get("category") or ""),
+            "spec": alt.get("spec"),
+            "selection": alt["selection"],
+            "market_label": alt["market_label"],
+            "probability": alt["probability"],
+            "probability_pct": alt["probability_pct"],
+            "fair_odd": alt["fair_odd"],
+            "american_odd": alt.get("american_odd") or cls._american_odd(alt_p),
+            "rationale": alt.get("rationale", ""),
+        }
 
     @staticmethod
     def _compute_empirical_confluence(
@@ -184,15 +212,16 @@ class PicksRecommendationEngine:
         cls,
         options: List[Dict[str, Any]],
         escalation_steps: Optional[Dict[str, List[str]]] = None,
-        min_operable_odd: float = 1.42,
+        min_operable_odd: Optional[float] = None,
         promote_prob: float = 0.55,
-        alt_min_prob: float = 0.48,
+        alt_min_prob: float = 0.44,
     ) -> Optional[Dict[str, Any]]:
+        eff_min_odd = float(settings.LOW_ODD_THRESHOLD if min_operable_odd is None else min_operable_odd)
         primary_pool = [o for o in options if float(o.get("probability") or 0.0) >= promote_prob]
         base = cls._select_best_by_value(primary_pool or options)
         if not base:
             return None
-        if float(base.get("fair_odd") or 9.0) >= min_operable_odd or not escalation_steps:
+        if float(base.get("fair_odd") or 9.0) >= eff_min_odd or not escalation_steps:
             return base
 
         by_id = {str(o.get("id")): o for o in options}
@@ -202,7 +231,7 @@ class PicksRecommendationEngine:
                 continue
             nxt_p = float(nxt.get("probability") or 0.0)
             nxt_odd = float(nxt.get("fair_odd") or 0.0)
-            if nxt_p >= promote_prob and nxt_odd >= min_operable_odd:
+            if nxt_p >= promote_prob and nxt_odd >= eff_min_odd:
                 if (
                     nxt_p >= MIN_PUBLISHED_PROB
                     and float(nxt.get("confluence_score", 0.0)) >= 66.0
@@ -210,16 +239,8 @@ class PicksRecommendationEngine:
                 ):
                     nxt["is_official"] = True
                 return nxt
-            if alt_min_prob <= nxt_p < promote_prob and nxt_odd >= min_operable_odd and "value_alternative" not in base:
-                base["value_alternative"] = {
-                    "selection": nxt["selection"],
-                    "market_label": nxt["market_label"],
-                    "probability": nxt["probability"],
-                    "probability_pct": nxt["probability_pct"],
-                    "fair_odd": nxt["fair_odd"],
-                    "american_odd": nxt.get("american_odd") or cls._american_odd(nxt_p),
-                    "rationale": nxt.get("rationale", ""),
-                }
+            if alt_min_prob <= nxt_p < promote_prob and nxt_odd >= eff_min_odd and "value_alternative" not in base:
+                base["value_alternative"] = cls._build_value_alt(nxt)
         return base
 
     @staticmethod
@@ -399,8 +420,10 @@ class PicksRecommendationEngine:
         live_progression: Optional[Dict[str, Any]] = None,
         platt_calibrator: Optional[HierarchicalPlattCalibrator] = None,
         killed_categories: Optional[AbstractSet[str]] = None,
+        context_alert: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         candidates: List[Dict[str, Any]] = []
+        full_option_pool: List[Dict[str, Any]] = []
         calib = calibration_factors or {}
         temps = calibration_temperatures or {}
         reg_sig = regression_signals or {}
@@ -441,6 +464,14 @@ class PicksRecommendationEngine:
         xg_deltas = (absences_impact or {}).get("xg_deltas") or {}
         uncertainty_blk = prediction.get("uncertainty") or {}
         mc_entropy = float((monte_carlo or {}).get("entropy", uncertainty_blk.get("score_entropy", 0.72)))
+        match_script, script_confidence = classify_match_script(
+            xg_h=float(prediction["expected_goals"]["home"]),
+            xg_a=float(prediction["expected_goals"]["away"]),
+            elo_diff=float(elo_home) - float(elo_away),
+            corners_h=float((corners.get("expected") or {}).get("home", 0.0)),
+            corners_a=float((corners.get("expected") or {}).get("away", 0.0)),
+            rigor_index=float((cards.get("referee") or {}).get("rigor_index", 1.0)),
+        )
 
         def _apply_multi_engine(pk: Dict[str, Any]) -> Dict[str, Any]:
             prob = float(pk["probability"])
@@ -542,6 +573,19 @@ class PicksRecommendationEngine:
                 pick_id=pid,
                 category=cat,
             )
+            score += compute_script_alignment_adjustment(
+                script=match_script,
+                pick_id=pid,
+                category=cat,
+                rigor_index=float((cards.get("referee") or {}).get("rigor_index", 1.0)),
+            )
+            if mc_entropy > 0.88 and edge is None:
+                score -= 2.5
+
+            if context_alert:
+                from ogstats.services.ai_context_service import context_confluence_penalty
+
+                score += context_confluence_penalty(context_alert)
 
             confluence_score = round(max(0.0, min(100.0, score)), 1)
             profile = self._classify_pick_profile(fair_odd)
@@ -589,6 +633,7 @@ class PicksRecommendationEngine:
                     is_prop=cat in ("Jugador", "Goleador"),
                 )
             pk["pick_profile"] = profile
+            pk["risk_tier"] = self._classify_risk_tier(fair_odd, prob)
             pk["american_odd"] = self._american_odd(prob)
             book_odds = mkt.get("book_odds") or {}
             pid_to_mkt = {
@@ -615,6 +660,8 @@ class PicksRecommendationEngine:
                 if mkt.get("provider"):
                     pk["bookmaker_source"] = str(mkt["provider"])
             pk["confluence_score"] = confluence_score
+            if context_alert:
+                pk["context_alert"] = context_alert
             pk["confluence_breakdown"] = {
                 "elo_aligned": elo_aligned,
                 "war_stable": war_stable,
@@ -622,6 +669,8 @@ class PicksRecommendationEngine:
                 "mc_dispersion_ok": mc_dispersion_ok,
                 "ledger_priority": round(cal_f, 4),
             }
+            pk["match_script"] = match_script
+            pk["script_confidence"] = script_confidence
             pk["is_official"] = bool(is_off)
             return pk
 
@@ -878,6 +927,7 @@ class PicksRecommendationEngine:
 
         if live_progression is not None:
             outcome_options = [o for o in outcome_options if is_live_pick_valid(o, live_progression)]
+        full_option_pool.extend(outcome_options)
         best_outcome = self._select_best_by_value(outcome_options)
         if best_outcome:
             candidates.append(best_outcome)
@@ -1111,6 +1161,87 @@ class PicksRecommendationEngine:
             )
             goal_options.append(_apply_multi_engine(self._enrich_pick_value(pk, recent_pool, h2h_matches, ev_btts_n)))
 
+        if 0.40 <= p_o25 < 0.56:
+            rec_list_hr, real_dots_hr = _goals_ev(ev_o25, _goal_stat_lbl)
+            dots_hr = real_dots_hr or self._prob_to_trend_dots(p_o25, seed + 4)
+            sc_hr = min(84, int(round(p_o25 * 112)))
+            pk_hr = self._attach_evidence(
+                {
+                    "id": "goals_o25",
+                    "category": "Goles",
+                    "market_label": "Total de Goles",
+                    "selection": "Más de 2.5 Goles",
+                    "probability": round(p_o25, 4),
+                    "probability_pct": f"{p_o25 * 100:.1f}%",
+                    "fair_odd": self._fair_odd(p_o25),
+                    "confidence_score": sc_hr,
+                    "confidence_label": self._confidence_tier(sc_hr),
+                    "is_official": False,
+                    "rationale": f"Línea exigente con {xg_tot:.2f} goles esperados combinados.",
+                    "team_comparison": self._build_team_comparison(home_short, away_short, "Más de 2.5 Goles", h_rec, a_rec, ev_o25, stat_label_fn=_goal_stat_lbl),
+                },
+                dots_hr,
+                [f"Total proy: {xg_tot:.2f} xG", f"{home_short} {xg_h:.2f} + {away_short} {xg_a:.2f}"],
+                recent_matches=rec_list_hr,
+            )
+            hr_cand = _apply_multi_engine(self._enrich_pick_value(pk_hr, recent_pool, h2h_matches, ev_o25))
+            if live_progression is None or is_live_pick_valid(hr_cand, live_progression):
+                full_option_pool.append(hr_cand)
+
+        if (0.40 <= p_o35 <= 0.90) and not any(o.get("id") == "goals_o35" for o in goal_options) and not h2h_contradicts_high:
+            rec_list_hr, real_dots_hr = _goals_ev(ev_o35, _goal_stat_lbl)
+            dots_hr = real_dots_hr or self._prob_to_trend_dots(p_o35, seed + 5)
+            sc_hr = min(84, int(round(p_o35 * 112)))
+            pk_hr = self._attach_evidence(
+                {
+                    "id": "goals_o35",
+                    "category": "Goles",
+                    "market_label": "Total de Goles",
+                    "selection": "Más de 3.5 Goles",
+                    "probability": round(p_o35, 4),
+                    "probability_pct": f"{p_o35 * 100:.1f}%",
+                    "fair_odd": self._fair_odd(p_o35),
+                    "confidence_score": sc_hr,
+                    "confidence_label": self._confidence_tier(sc_hr),
+                    "is_official": False,
+                    "rationale": f"Opción de mayor cuota con {xg_tot:.2f} xG combinados.",
+                    "team_comparison": self._build_team_comparison(home_short, away_short, "Más de 3.5 Goles", h_rec, a_rec, ev_o35, stat_label_fn=_goal_stat_lbl),
+                },
+                dots_hr,
+                [f"Total proy: {xg_tot:.2f} xG", "Alternativa de mayor cuota"],
+                recent_matches=rec_list_hr,
+            )
+            hr_cand = _apply_multi_engine(self._enrich_pick_value(pk_hr, recent_pool, h2h_matches, ev_o35))
+            if live_progression is None or is_live_pick_valid(hr_cand, live_progression):
+                full_option_pool.append(hr_cand)
+
+        if 0.40 <= p_u25 < 0.56 and xg_tot <= 2.95:
+            rec_list_hr, real_dots_hr = _goals_ev(ev_u25, _goal_stat_lbl)
+            dots_hr = real_dots_hr or self._prob_to_trend_dots(p_u25, seed + 6)
+            sc_hr = min(84, int(round(p_u25 * 112)))
+            pk_hr = self._attach_evidence(
+                {
+                    "id": "goals_u25",
+                    "category": "Goles",
+                    "market_label": "Total de Goles",
+                    "selection": "Menos de 2.5 Goles",
+                    "probability": round(p_u25, 4),
+                    "probability_pct": f"{p_u25 * 100:.1f}%",
+                    "fair_odd": self._fair_odd(p_u25),
+                    "confidence_score": sc_hr,
+                    "confidence_label": self._confidence_tier(sc_hr),
+                    "is_official": False,
+                    "rationale": f"Línea exigente de ritmo bajo ({xg_tot:.2f} xG proyectados).",
+                    "team_comparison": self._build_team_comparison(home_short, away_short, "Menos de 2.5 Goles", h_rec, a_rec, ev_u25, stat_label_fn=_goal_stat_lbl),
+                },
+                dots_hr,
+                [f"Total proy: {xg_tot:.2f} xG", "Alternativa de mayor cuota"],
+                recent_matches=rec_list_hr,
+            )
+            hr_cand = _apply_multi_engine(self._enrich_pick_value(pk_hr, recent_pool, h2h_matches, ev_u25))
+            if live_progression is None or is_live_pick_valid(hr_cand, live_progression):
+                full_option_pool.append(hr_cand)
+
         goal_escalation = {
             "goals_o15": ["goals_o25", "goals_o35"],
             "goals_o25": ["goals_o35"] if xg_tot >= 3.25 else [],
@@ -1118,6 +1249,7 @@ class PicksRecommendationEngine:
         }
         if live_progression is not None:
             goal_options = [o for o in goal_options if is_live_pick_valid(o, live_progression)]
+        full_option_pool.extend(goal_options)
         best_goal_pick = self._select_optimal_line(goal_options, escalation_steps=goal_escalation)
         if best_goal_pick:
             candidates.append(best_goal_pick)
@@ -1215,7 +1347,7 @@ class PicksRecommendationEngine:
                 ("under", "under_prob", "Menos de"),
             ):
                 pr = _cal("Córners", float(line_obj[p_key]))
-                if 0.48 <= pr <= 0.82:
+                if 0.42 <= pr <= 0.86:
                     c_eval = lambda g, s=side, l=float(ln): (
                         None if g.get("corners") is None else (float(g["corners"]) > l if s == "over" else float(g["corners"]) < l)
                     )
@@ -1264,6 +1396,7 @@ class PicksRecommendationEngine:
             c_steps[cid] = c_unders[idx_c + 1 :]
         if live_progression is not None:
             corner_options = [o for o in corner_options if is_live_pick_valid(o, live_progression)]
+        full_option_pool.extend(corner_options)
         best_corner_pick = self._select_optimal_line(corner_options, escalation_steps=c_steps)
         if best_corner_pick:
             candidates.append(best_corner_pick)
@@ -1280,7 +1413,7 @@ class PicksRecommendationEngine:
                 ("under", "under_prob", "Menos de"),
             ):
                 pr = _cal("Tarjetas", float(line_obj[p_key]))
-                if 0.48 <= pr <= 0.82:
+                if 0.42 <= pr <= 0.86:
                     k_eval = lambda g, s=side, l=float(ln): (
                         None if g.get("cards") is None else (float(g["cards"]) > l if s == "over" else float(g["cards"]) < l)
                     )
@@ -1330,6 +1463,7 @@ class PicksRecommendationEngine:
             k_steps[kid] = k_unders[idx_k + 1 :]
         if live_progression is not None:
             card_options = [o for o in card_options if is_live_pick_valid(o, live_progression)]
+        full_option_pool.extend(card_options)
         best_card_pick = self._select_optimal_line(card_options, escalation_steps=k_steps)
         if best_card_pick:
             candidates.append(best_card_pick)
@@ -1493,6 +1627,31 @@ class PicksRecommendationEngine:
         ]
         if live_progression is not None:
             candidates = [c for c in candidates if is_live_pick_valid(c, live_progression)]
+        combined_option_pool: List[Dict[str, Any]] = []
+        _seen_opt_ids: set = set()
+        for opt in full_option_pool + candidates:
+            oid = str(opt.get("id") or "")
+            if oid and oid in _seen_opt_ids:
+                continue
+            if oid:
+                _seen_opt_ids.add(oid)
+            combined_option_pool.append(opt if "confluence_score" in opt else _apply_multi_engine(opt))
+        if live_progression is not None:
+            combined_option_pool = [c for c in combined_option_pool if is_live_pick_valid(c, live_progression)]
+
+        low_odd_thr = float(settings.LOW_ODD_THRESHOLD)
+        high_risk_odd = float(settings.HIGH_RISK_MIN_ODD)
+
+        def _is_high_risk_supported(c: Dict[str, Any]) -> bool:
+            return (
+                float(c.get("fair_odd") or 0.0) >= high_risk_odd
+                and float(c.get("probability") or 0.0) >= 0.42
+                and float(c.get("confluence_score") or 0.0) >= 66.0
+                and (
+                    (c.get("edge_pct") is not None and float(c.get("edge_pct")) >= 2.0)
+                    or float(c.get("value_score") or 0.0) >= 60.0
+                )
+            )
 
         def _market_priority_tier(c: Dict[str, Any]) -> int:
             cat_c = c.get("category")
@@ -1500,7 +1659,7 @@ class PicksRecommendationEngine:
             conf_c = float(c.get("confluence_score", 0.0))
             edge_c = c.get("edge_pct")
             if cat_c in ("Resultado", "Goles", "Córners", "Tarjetas"):
-                if odd_c >= 1.42 or (c.get("is_official") and conf_c >= 78.0):
+                if odd_c >= low_odd_thr or (c.get("is_official") and conf_c >= 78.0):
                     return 2
                 return 1
             if cat_c == "1er Tiempo" and odd_c >= 1.55 and (
@@ -1523,7 +1682,10 @@ class PicksRecommendationEngine:
         )
         high_signal = [
             c for c in candidates
-            if c.get("is_official") or float(c.get("confluence_score", 0.0)) >= 62.0 or c["confidence_score"] >= 66
+            if c.get("is_official")
+            or float(c.get("confluence_score", 0.0)) >= 62.0
+            or c["confidence_score"] >= 66
+            or _is_high_risk_supported(c)
         ]
         pool = high_signal if high_signal else candidates[:2]
 
@@ -1547,44 +1709,139 @@ class PicksRecommendationEngine:
             )
             for item in remaining:
                 if item["category"] not in seen_categories and len(selected) < 3:
+                    if any(are_picks_script_incoherent(str(s.get("id") or ""), str(item.get("id") or "")) for s in selected):
+                        continue
                     selected.append(item)
                     seen_categories.add(item["category"])
 
         if not selected and candidates:
             selected.append(candidates[0])
 
-        # Para momios < 1.42 (-240 o más negativos), ofrecer una alternativa con mejor cuota (>= 1.42)
-        for item in selected:
-            if float(item.get("fair_odd") or 9.0) < 1.42 and "value_alternative" not in item:
-                alt_pool = [
-                    c for c in candidates
-                    if c.get("id") != item.get("id")
-                    and float(c.get("fair_odd") or 0.0) >= 1.42
-                    and float(c.get("probability") or 0.0) >= 0.48
+        def _is_contradictory(pid_a: str, pid_b: str) -> bool:
+            home_ids = {"outcome_home", "outcome_1x", "outcome_dnb_home", "ht_outcome_home", "ht_outcome_1x"}
+            away_ids = {"outcome_away", "outcome_x2", "outcome_dnb_away", "ht_outcome_away", "ht_outcome_x2"}
+            if (pid_a in home_ids and pid_b in away_ids) or (pid_a in away_ids and pid_b in home_ids):
+                return True
+            if (pid_a.startswith("goals_o") and pid_b.startswith("goals_u")) or (pid_a.startswith("goals_u") and pid_b.startswith("goals_o")):
+                return True
+            if {pid_a, pid_b} == {"goals_btts_yes", "goals_btts_no"}:
+                return True
+            if (pid_a.startswith("corners_over_") and pid_b.startswith("corners_under_")) or (pid_a.startswith("corners_under_") and pid_b.startswith("corners_over_")):
+                return True
+            if (pid_a.startswith("cards_over_") and pid_b.startswith("cards_under_")) or (pid_a.startswith("cards_under_") and pid_b.startswith("cards_over_")):
+                return True
+            return False
+
+        # Slot controlado de Mayor riesgo: si no hay pick "alto" entre los seleccionados,
+        # adjuntar la mejor opción coherente (no contradictoria con el pick #1) de combined_option_pool.
+        if selected and not any(it.get("risk_tier") == "alto" for it in selected):
+            _selected_ids = {str(it.get("id") or "") for it in selected}
+            _selected_cats = {str(it.get("category") or "") for it in selected}
+            _primary_id = str(selected[0].get("id") or "")
+            hr_slot_cands = [
+                c for c in combined_option_pool
+                if str(c.get("id") or "") not in _selected_ids
+                and str(c.get("category") or "") not in _selected_cats
+                and c.get("category") in ("Resultado", "Goles", "Córners", "Tarjetas")
+                and c.get("risk_tier") == "alto"
+                and float(c.get("fair_odd") or 0.0) >= high_risk_odd
+                and float(c.get("probability") or 0.0) >= 0.40
+                and float(c.get("confluence_score") or 0.0) >= 58.0
+                and not _is_contradictory(_primary_id, str(c.get("id") or ""))
+                and not any(are_picks_redundant(str(it.get("id") or ""), str(c.get("id") or "")) for it in selected)
+                and not any(are_picks_script_incoherent(str(it.get("id") or ""), str(c.get("id") or "")) for it in selected)
+            ]
+            if hr_slot_cands:
+                hr_slot_cands.sort(
+                    key=lambda c: (
+                        float(c.get("confluence_score", 0.0)),
+                        float(c.get("probability", 0.0)),
+                        float(c.get("value_score", 0.0)),
+                    ),
+                    reverse=True,
+                )
+                selected.append(hr_slot_cands[0])
+
+        # Para momios < LOW_ODD_THRESHOLD, priorizar la siguiente línea más exigente del mismo mercado
+        _outcome_steps: Dict[str, List[str]] = {
+            "outcome_1x": ["outcome_dnb_home", "outcome_home"],
+            "outcome_x2": ["outcome_dnb_away", "outcome_away"],
+            "outcome_dnb_home": ["outcome_home"],
+            "outcome_dnb_away": ["outcome_away"],
+            "goals_o15": ["goals_o25", "goals_o35"],
+            "goals_o25": ["goals_o35"],
+            "goals_u35": ["goals_u25"],
+            "ht_goals_o05": ["ht_goals_o15"],
+        }
+        _by_opt_id = {str(o.get("id") or ""): o for o in combined_option_pool}
+
+        def _same_market_next_steps(pid: str) -> List[str]:
+            if pid in _outcome_steps:
+                return _outcome_steps[pid]
+            if "_over_" in pid or "_under_" in pid:
+                prefix = pid.rsplit("_", 1)[0]
+                is_over = "_over_" in pid
+                try:
+                    cur_ln = float(pid.rsplit("_", 1)[-1])
+                except ValueError:
+                    return []
+                same_dir = [
+                    str(o.get("id"))
+                    for o in combined_option_pool
+                    if str(o.get("id") or "").startswith(prefix + "_")
                 ]
-                if alt_pool:
-                    alt_pool.sort(
-                        key=lambda c: (
-                            1 if c.get("category") in ("Resultado", "1er Tiempo", "Córners", "Goles", "Tarjetas") else 0,
-                            float(c.get("confluence_score", 0.0)),
-                            float(c.get("value_score", 0.0)),
-                        ),
-                        reverse=True,
-                    )
-                    alt = alt_pool[0]
-                    item["value_alternative"] = {
-                        "selection": alt["selection"],
-                        "market_label": alt["market_label"],
-                        "probability": alt["probability"],
-                        "probability_pct": alt["probability_pct"],
-                        "fair_odd": alt["fair_odd"],
-                        "american_odd": alt.get("american_odd") or self._american_odd(float(alt["probability"])),
-                        "rationale": alt.get("rationale", ""),
-                    }
+                parsed = []
+                for sid in same_dir:
+                    try:
+                        ln_v = float(sid.rsplit("_", 1)[-1])
+                        if (is_over and ln_v > cur_ln) or (not is_over and ln_v < cur_ln):
+                            parsed.append((ln_v, sid))
+                    except ValueError:
+                        continue
+                parsed.sort(key=lambda t: t[0], reverse=not is_over)
+                return [t[1] for t in parsed]
+            return []
+
+        for item in selected:
+            if float(item.get("fair_odd") or 9.0) < low_odd_thr and "value_alternative" not in item:
+                chosen_alt: Optional[Dict[str, Any]] = None
+                for nxt_id in _same_market_next_steps(str(item.get("id") or "")):
+                    nxt = _by_opt_id.get(nxt_id)
+                    if not nxt:
+                        continue
+                    if (
+                        float(nxt.get("fair_odd") or 0.0) >= low_odd_thr
+                        and float(nxt.get("probability") or 0.0) >= 0.44
+                    ):
+                        chosen_alt = nxt
+                        break
+
+                if chosen_alt is None:
+                    alt_pool = [
+                        c for c in combined_option_pool
+                        if c.get("id") != item.get("id")
+                        and float(c.get("fair_odd") or 0.0) >= low_odd_thr
+                        and float(c.get("probability") or 0.0) >= 0.40
+                        and not _is_contradictory(str(item.get("id") or ""), str(c.get("id") or ""))
+                    ]
+                    if alt_pool:
+                        alt_pool.sort(
+                            key=lambda c: (
+                                1 if float(c.get("probability") or 0.0) >= 0.44 else 0,
+                                1 if c.get("category") in ("Resultado", "Goles", "Córners", "Tarjetas", "1er Tiempo") else 0,
+                                float(c.get("confluence_score", 0.0)),
+                                float(c.get("value_score", 0.0)),
+                            ),
+                            reverse=True,
+                        )
+                        chosen_alt = alt_pool[0]
+
+                if chosen_alt is not None:
+                    item["value_alternative"] = self._build_value_alt(chosen_alt)
 
         for item in selected:
             same_cat = [
-                c for c in candidates
+                c for c in combined_option_pool
                 if c.get("category") == item.get("category")
             ]
             if len(same_cat) > 1:

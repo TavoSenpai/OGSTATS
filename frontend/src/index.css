@@ -61,6 +61,10 @@
   --color-signal-live-soft: var(--signal-live-soft);
   --color-signal-live-border: var(--signal-live-border);
 
+  --color-signal-negative: var(--signal-negative);
+  --color-signal-negative-soft: var(--signal-negative-soft);
+  --color-signal-negative-border: var(--signal-negative-border);
+
   --color-signal-neutral: var(--signal-neutral);
   --color-signal-neutral-soft: var(--signal-neutral-soft);
   --color-signal-neutral-border: var(--signal-neutral-border);
@@ -107,32 +111,34 @@
    LAYER 1: PRIMITIVE TOKENS (Theme-invariant raw values)
    -------------------------------------------------------------------------- */
 :root {
-  /* Dark Neutral Ramp */
-  --p-obsidian-950: #07080A;
-  --p-slate-900: #111216;
-  --p-graphite-850: #16181D;
-  --p-graphite-800: #1E2128;
-  --p-chalk-50: #F5F5F7;
-  --p-pewter-400: #8E929B;
+  /* Dark Neutral Ramp — Azul Acero & Glacial */
+  --p-obsidian-950: #0E141E;
+  --p-slate-900: #17202F;
+  --p-graphite-850: #1D283A;
+  --p-graphite-800: #253349;
+  --p-chalk-50: #F0F6FC;
+  --p-pewter-400: #93A4BC;
 
-  /* Light Neutral Ramp */
-  --p-alabaster-50: #F7F7F8;
+  /* Light Neutral Ramp — Glacial Paper & Steel */
+  --p-alabaster-50: #F4F7FA;
   --p-paper-0: #FFFFFF;
-  --p-stone-100: #EFEFF1;
-  --p-stone-200: #E4E4E7;
-  --p-stone-300: #D4D4D8;
-  --p-carbon-950: #111113;
-  --p-ash-600: #63636E;
+  --p-stone-100: #EBF0F6;
+  --p-stone-200: #D8E1EC;
+  --p-stone-300: #C2CFE0;
+  --p-carbon-950: #0F172A;
+  --p-ash-600: #475569;
 
-  /* Brand Coral / Tactical Crimson */
-  --p-coral-400: #FF6363;
-  --p-crimson-700: #C92A33;
+  /* Brand Accents: Glacial Sky (Dark) & Steel Blue (Light) */
+  --p-glacial-400: #38BDF8;
+  --p-glacial-700: #0284C7;
 
   /* Quantitative Signals — Calibrated Light & Dark Pairs */
-  --p-emerald-400: #34D399;
-  --p-emerald-700: #047857;
+  --p-emerald-400: #22C55E;
+  --p-emerald-700: #15803D;
   --p-sky-400: #38BDF8;
   --p-sky-700: #0369A1;
+  --p-violet-400: #A78BFA;
+  --p-violet-700: #6D28D9;
   --p-amber-400: #FBBF24;
   --p-amber-700: #B45309;
   --p-rose-400: #FB7185;
@@ -165,8 +171,8 @@
   --popover: var(--p-paper-0);
   --popover-foreground: var(--p-carbon-950);
 
-  /* Brand Accent (WCAG AA 5.51:1 on #FFFFFF, 4.80:1 on #EFEFF1) */
-  --primary: var(--p-crimson-700);
+  /* Brand Accent (WCAG AA on #FFFFFF and #EBF0F6) */
+  --primary: var(--p-glacial-700);
   --primary-foreground: var(--p-paper-0);
 
   /* Supporting Surfaces */
@@ -184,7 +190,7 @@
   /* Borders & Focus */
   --border: var(--p-stone-200);
   --input: var(--p-stone-300);
-  --ring: var(--p-crimson-700);
+  --ring: var(--p-glacial-700);
 
   /* Graduated Tactical Surfaces */
   --surface-base: var(--background);
@@ -209,6 +215,10 @@
   --signal-live-soft: color-mix(in oklab, var(--p-rose-700) 11%, var(--p-paper-0));
   --signal-live-border: color-mix(in oklab, var(--p-rose-700) 30%, transparent);
 
+  --signal-negative: var(--p-rose-700);
+  --signal-negative-soft: color-mix(in oklab, var(--p-rose-700) 11%, var(--p-paper-0));
+  --signal-negative-border: color-mix(in oklab, var(--p-rose-700) 30%, transparent);
+
   --signal-neutral: var(--p-slate-600);
   --signal-neutral-soft: color-mix(in oklab, var(--p-slate-600) 11%, var(--p-paper-0));
   --signal-neutral-border: color-mix(in oklab, var(--p-slate-600) 26%, transparent);
@@ -219,7 +229,7 @@
   --chart-3: var(--signal-info);
   --chart-4: var(--signal-warning);
   --chart-5: var(--signal-neutral);
-  --chart-grid: rgba(17, 17, 19, 0.08);
+  --chart-grid: rgba(15, 23, 42, 0.08);
   --chart-axis: var(--p-ash-600);
 
   /* Sidebar Tokens — Light */
@@ -242,10 +252,10 @@
   --chip-active-bg: color-mix(in oklab, var(--primary) 11%, var(--p-paper-0));
   --chip-active-border: color-mix(in oklab, var(--primary) 45%, transparent);
   --chip-active-fg: var(--primary);
-  --prob-home: var(--primary);
-  --prob-draw: var(--p-slate-400);
-  --prob-away: var(--signal-info);
-  --scrollbar-thumb: rgba(99, 99, 110, 0.36);
+  --prob-home: var(--p-glacial-700);
+  --prob-draw: #94A3B8;
+  --prob-away: var(--p-violet-700);
+  --scrollbar-thumb: rgba(71, 85, 105, 0.34);
 }
 
 /* --------------------------------------------------------------------------
@@ -262,8 +272,8 @@
   --popover: var(--p-graphite-850);
   --popover-foreground: var(--p-chalk-50);
 
-  /* Brand Accent (WCAG AA 6.43:1 on #111216, 6.89:1 with #07080A ink) */
-  --primary: var(--p-coral-400);
+  /* Brand Accent — Glacial Sky #38BDF8 (WCAG AA >= 9:1 with #0E141E ink) */
+  --primary: var(--p-glacial-400);
   --primary-foreground: var(--p-obsidian-950);
 
   /* Supporting Surfaces */
@@ -278,10 +288,10 @@
   --destructive: var(--p-rose-400);
   --destructive-foreground: var(--p-obsidian-950);
 
-  /* Borders & Focus */
-  --border: rgba(255, 255, 255, 0.08);
-  --input: rgba(255, 255, 255, 0.14);
-  --ring: var(--p-coral-400);
+  /* Borders & Focus (Subtle steel-slate hairlines) */
+  --border: rgba(148, 163, 184, 0.14);
+  --input: rgba(148, 163, 184, 0.22);
+  --ring: var(--p-glacial-400);
 
   /* Graduated Tactical Surfaces */
   --surface-base: var(--background);
@@ -306,6 +316,10 @@
   --signal-live-soft: color-mix(in oklab, var(--p-rose-400) 14%, var(--p-slate-900));
   --signal-live-border: color-mix(in oklab, var(--p-rose-400) 36%, transparent);
 
+  --signal-negative: var(--p-rose-400);
+  --signal-negative-soft: color-mix(in oklab, var(--p-rose-400) 14%, var(--p-slate-900));
+  --signal-negative-border: color-mix(in oklab, var(--p-rose-400) 36%, transparent);
+
   --signal-neutral: var(--p-slate-400);
   --signal-neutral-soft: color-mix(in oklab, var(--p-slate-400) 14%, var(--p-slate-900));
   --signal-neutral-border: color-mix(in oklab, var(--p-slate-400) 28%, transparent);
@@ -316,7 +330,7 @@
   --chart-3: var(--signal-info);
   --chart-4: var(--signal-warning);
   --chart-5: var(--signal-neutral);
-  --chart-grid: rgba(255, 255, 255, 0.07);
+  --chart-grid: rgba(148, 163, 184, 0.10);
   --chart-axis: var(--p-pewter-400);
 
   /* Sidebar Tokens — Dark */
@@ -326,23 +340,23 @@
   --sidebar-primary-foreground: var(--p-obsidian-950);
   --sidebar-accent: var(--p-graphite-850);
   --sidebar-accent-foreground: var(--p-chalk-50);
-  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-border: rgba(148, 163, 184, 0.14);
   --sidebar-ring: var(--primary);
 
   /* Component Layer — Dark */
   --shadow-card: none;
-  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.48);
-  --tooltip-bg: rgba(22, 24, 29, 0.96);
+  --shadow-overlay: 0 12px 32px rgba(4, 9, 18, 0.54);
+  --tooltip-bg: rgba(14, 20, 30, 0.96);
   --tooltip-fg: var(--p-chalk-50);
   --tooltip-muted: var(--p-pewter-400);
-  --tooltip-border: rgba(255, 255, 255, 0.12);
+  --tooltip-border: rgba(148, 163, 184, 0.20);
   --chip-active-bg: color-mix(in oklab, var(--primary) 15%, var(--p-slate-900));
   --chip-active-border: color-mix(in oklab, var(--primary) 55%, transparent);
   --chip-active-fg: var(--primary);
-  --prob-home: var(--primary);
+  --prob-home: var(--p-glacial-400);
   --prob-draw: #64748B;
-  --prob-away: var(--signal-info);
-  --scrollbar-thumb: rgba(142, 146, 155, 0.35);
+  --prob-away: var(--p-violet-400);
+  --scrollbar-thumb: rgba(147, 164, 188, 0.35);
 }
 
 /* --------------------------------------------------------------------------

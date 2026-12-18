@@ -18,8 +18,8 @@ export default defineConfig({
           "Plataforma cuantitativa e informativa de análisis estadístico deportivo.",
         display: "standalone",
         lang: "es",
-        theme_color: "#07080A",
-        background_color: "#07080A",
+        theme_color: "#0E141E",
+        background_color: "#0E141E",
         icons: [
           {
             src: "/favicon.svg",

@@ -15,16 +15,19 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EntityLogo } from "@/components/ui/EntityLogo";
+import { TermHelpBadge } from "@/components/ui/TermHelpBadge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProbabilityBar1X2 } from "@/components/shared/ProbabilityBar1X2";
 import { RecentMatchesAccordion } from "@/components/shared/RecentMatchesAccordion";
 import { ResponsiveSheet } from "@/components/shared/ResponsiveSheet";
+import { TrackerSaveControl } from "@/components/shared/TrackerSaveControl";
 import {
-  formatAmericanOdd,
+  filterRedundantEvidenceTags,
   formatDecimalOdd,
   formatLocalTime,
   formatMatchup,
   formatProbability,
+  formatStatCopy,
   getLiveCornersCardsSummary,
 } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
@@ -87,7 +90,7 @@ function PlayerPropRow({
     mode === "goals"
       ? `Goles esp. ${player.goalscoring.xg.toFixed(2)} · 1er gol ${player.goalscoring.first_scorer_pct}`
       : mode === "sot"
-        ? `Tiros ${player.shooting.expected_shots.toFixed(1)} · TAP ${player.shooting.expected_sot.toFixed(1)}`
+        ? `Tiros ${player.shooting.expected_shots.toFixed(1)} · A puerta ${player.shooting.expected_sot.toFixed(1)}`
         : `${player.expected_minutes}' esp.`;
 
   return (
@@ -118,6 +121,9 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
     ? (match.local_time && match.local_time.trim()) || formatLocalTime(match.date)
     : "";
   const topPicks = match.recommended_picks.slice(0, 2);
+  const liveScore = isLive ? match.live_progression?.score : null;
+  const o25AlreadyHit = Boolean(liveScore && liveScore.home + liveScore.away >= 3);
+  const bttsAlreadyHit = Boolean(liveScore && liveScore.home > 0 && liveScore.away > 0);
 
   return (
     <>
@@ -141,8 +147,8 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
               </Badge>
             ) : null}
             {isLive && match.live_progression ? (
-              <Badge variant="destructive" className="gap-1 text-[11px]">
-                <Radio className="size-3 animate-pulse" />
+              <Badge variant="destructive" className="gap-1 rounded-lg text-[11px]">
+                <Radio className="size-3 animate-pulse motion-reduce:animate-none" />
                 {match.live_progression.display_clock} ·{" "}
                 {match.live_progression.phase_label}
               </Badge>
@@ -181,7 +187,7 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
             <div className="flex flex-wrap items-center gap-1.5">
               <FormPills form={match.team_forms.home} />
               <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                ELO {Math.round(match.elo_ratings.home)}
+                Fuerza {Math.round(match.elo_ratings.home)}
               </span>
             </div>
           </div>
@@ -208,7 +214,7 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
               </div>
             )}
             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              xG {match.prediction.expected_goals.home.toFixed(2)} -{" "}
+              Goles esp. {match.prediction.expected_goals.home.toFixed(2)} -{" "}
               {match.prediction.expected_goals.away.toFixed(2)}
             </span>
           </div>
@@ -226,7 +232,7 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
             </div>
             <div className="flex flex-wrap items-center justify-end gap-1.5">
               <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                ELO {Math.round(match.elo_ratings.away)}
+                Fuerza {Math.round(match.elo_ratings.away)}
               </span>
               <FormPills form={match.team_forms.away} />
             </div>
@@ -242,15 +248,27 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
         <div className="grid grid-cols-4 gap-1.5 rounded-lg bg-surface-callout p-2.5 text-center text-xs tabular-nums">
           <div>
             <p className="text-[11px] text-muted-foreground">O2.5</p>
-            <p className="font-mono font-semibold text-foreground">
-              {match.prediction.goals_markets.over_2_5_pct}
-            </p>
+            {o25AlreadyHit ? (
+              <p className="font-mono font-semibold text-signal-positive">
+                ✓ Cumplido
+              </p>
+            ) : (
+              <p className="font-mono font-semibold text-foreground">
+                {match.prediction.goals_markets.over_2_5_pct}
+              </p>
+            )}
           </div>
           <div>
             <p className="text-[11px] text-muted-foreground">Ambos</p>
-            <p className="font-mono font-semibold text-foreground">
-              {match.prediction.goals_markets.btts_yes_pct}
-            </p>
+            {bttsAlreadyHit ? (
+              <p className="font-mono font-semibold text-signal-positive">
+                ✓ Cumplido
+              </p>
+            ) : (
+              <p className="font-mono font-semibold text-foreground">
+                {match.prediction.goals_markets.btts_yes_pct}
+              </p>
+            )}
           </div>
           <div>
             <p className="text-[11px] text-muted-foreground">Córners</p>
@@ -318,11 +336,19 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
                     {pick.market_label} · {pick.confidence_label}
                   </p>
                 </div>
-                <div className="w-28 shrink-0 text-right font-mono tabular-nums">
-                  <p className="font-bold text-primary">{pick.probability_pct}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {formatDecimalOdd(pick.fair_odd)} (
-                    {formatAmericanOdd(pick.american_odd, pick.fair_odd)})
+                <div className="shrink-0 text-right font-mono tabular-nums">
+                  <p
+                    className={cn(
+                      "font-bold",
+                      pick.probability >= 0.7
+                        ? "text-signal-positive"
+                        : "text-foreground"
+                    )}
+                  >
+                    {pick.probability_pct}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Cuota justa {formatDecimalOdd(pick.fair_odd)}
                   </p>
                 </div>
               </div>
@@ -408,7 +434,7 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
                       {sp.status === "won" ? (
                         <CheckCircle2 className="size-4 text-signal-positive" />
                       ) : sp.status === "lost" ? (
-                        <XCircle className="size-4 text-signal-live" />
+                        <XCircle className="size-4 text-signal-negative" />
                       ) : null}
                     </div>
                   </div>
@@ -423,40 +449,128 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="font-bold text-foreground">
-                          {pick.selection}
+                        <p className="flex flex-wrap items-center gap-1.5 font-bold text-foreground">
+                          <span>{pick.selection}</span>
+                          {pick.risk_tier === "alto" ? (
+                            <Badge
+                              variant="outline"
+                              className="rounded-md border-signal-warning-border bg-signal-warning-soft text-[10px] font-semibold text-signal-warning"
+                            >
+                              Mayor riesgo
+                            </Badge>
+                          ) : null}
                         </p>
                         <p className="text-[11px] text-muted-foreground">
                           {pick.market_label} · {pick.confidence_label}
                         </p>
                       </div>
-                      <div className="text-right tabular-nums">
-                        <p className="font-bold text-primary">
+                      <div className="text-right font-mono tabular-nums">
+                        <p
+                          className={cn(
+                            "font-bold",
+                            pick.probability >= 0.7
+                              ? "text-signal-positive"
+                              : "text-foreground"
+                          )}
+                        >
                           {pick.probability_pct}
                         </p>
                         <p className="text-[11px] text-muted-foreground">
-                          {formatDecimalOdd(pick.fair_odd)} (
-                          {formatAmericanOdd(pick.american_odd, pick.fair_odd)})
+                          Cuota justa {formatDecimalOdd(pick.fair_odd)}
                         </p>
                       </div>
                     </div>
 
+                    <TrackerSaveControl
+                      sport="football"
+                      league={match.league_code}
+                      matchId={match.id}
+                      homeTeam={match.home_team}
+                      awayTeam={match.away_team}
+                      matchDate={match.date}
+                      category={pick.category}
+                      market={pick.market_label}
+                      selection={pick.selection}
+                      userOdd={Number(pick.fair_odd ?? 1.8)}
+                      pickKey={pick.id}
+                      compact
+                    />
+
                     {pick.rationale ? (
                       <p className="leading-relaxed text-muted-foreground">
-                        {pick.rationale}
+                        {formatStatCopy(pick.rationale)}
                       </p>
                     ) : null}
 
-                    {pick.evidence_tags.length > 0 ? (
-                      <div className="flex flex-wrap gap-1">
-                        {pick.evidence_tags.map((tag, idx) => (
-                          <span
-                            key={`${tag}-${idx}`}
-                            className="rounded bg-muted px-2 py-0.5 text-[10px] text-muted-foreground"
-                          >
-                            {tag}
-                          </span>
-                        ))}
+                    {pick.ai_summary ? (
+                      <p className="rounded-md border border-border/70 bg-muted/35 px-2.5 py-1.5 text-[11px] leading-relaxed text-foreground/90">
+                        {formatStatCopy(pick.ai_summary)}
+                      </p>
+                    ) : null}
+
+                    {pick.context_alert &&
+                    (pick.context_alert.impacto_bajas !== "bajo" ||
+                      pick.context_alert.riesgo_rotacion !== "bajo") ? (
+                      <p className="flex items-start gap-1.5 rounded-md border border-signal-warning-border bg-signal-warning-soft px-2.5 py-1.5 text-[11px] text-signal-warning">
+                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                        <span>{pick.context_alert.nota_breve}</span>
+                      </p>
+                    ) : null}
+
+                    {(() => {
+                      const visibleTags = filterRedundantEvidenceTags(
+                        pick.evidence_tags,
+                        Boolean(match.prediction?.expected_goals)
+                      );
+                      return visibleTags.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {visibleTags.map((tag, idx) => (
+                            <span
+                              key={`${tag}-${idx}`}
+                              className="rounded bg-muted px-2 py-0.5 text-[10px] text-muted-foreground"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null;
+                    })()}
+
+                    {pick.value_alternative ? (
+                      <div className="space-y-2 rounded-lg border border-signal-warning-border bg-signal-warning-soft px-2.5 py-2 text-[11px]">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-signal-warning">
+                              Sugerencia alternativa
+                            </p>
+                            <p className="font-bold text-foreground">
+                              {pick.value_alternative.selection}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right font-mono tabular-nums">
+                            <p className="font-bold text-signal-warning">
+                              {pick.value_alternative.probability_pct}
+                            </p>
+                            <p className="text-[10px] text-muted-foreground">
+                              Cuota justa {formatDecimalOdd(pick.value_alternative.fair_odd)}
+                            </p>
+                          </div>
+                        </div>
+                        <TrackerSaveControl
+                          sport="football"
+                          league={match.league_code}
+                          matchId={match.id}
+                          homeTeam={match.home_team}
+                          awayTeam={match.away_team}
+                          matchDate={match.date}
+                          category={pick.value_alternative.category ?? pick.category}
+                          market={pick.value_alternative.market_label}
+                          selection={pick.value_alternative.selection}
+                          userOdd={Number(pick.value_alternative.fair_odd ?? 1.8)}
+                          pickKey={pick.value_alternative.pick_key ?? undefined}
+                          spec={pick.value_alternative.spec ?? undefined}
+                          compact
+                        />
                       </div>
                     ) : null}
 
@@ -763,7 +877,7 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
             <div className="space-y-1">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
                 <Target className="size-3.5 text-signal-info" />
-                Tiros a puerta (1+ TAP)
+                Tiros a puerta (1+ a puerta)
               </h4>
               <ul className="divide-y divide-border/60 rounded-lg border border-border/70 px-3">
                 {match.player_props.top_shots_on_target.slice(0, 5).map((p) => (
@@ -833,7 +947,8 @@ export function MatchCard({ match, showLeagueBadge = false }: MatchCardProps) {
             <div className="space-y-2 rounded-lg border border-border p-3">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground">
                 <Users className="size-3.5 text-signal-live" />
-                Impacto de Bajas (WAR)
+                <span>Impacto de bajas</span>
+                <TermHelpBadge term="bajas" />
               </h4>
               <p className="text-[11px] text-muted-foreground tabular-nums">
                 Ajuste goles esp.: {match.short_names.home}{" "}

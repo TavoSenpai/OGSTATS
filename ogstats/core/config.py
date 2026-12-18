@@ -251,6 +251,16 @@ class Settings(BaseModel):
     RATE_LIMIT_HEAVY: str = os.getenv("RATE_LIMIT_HEAVY", "20/minute")
     RATE_LIMIT_SIMULATE: str = os.getenv("RATE_LIMIT_SIMULATE", "10/minute")
     MAX_REQUEST_BODY_BYTES: int = int(os.getenv("MAX_REQUEST_BODY_BYTES", "65536"))
+    GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID", "")
+    AUTH_JWT_SECRET: str = os.getenv("AUTH_JWT_SECRET", "")
+    AUTH_SESSION_DAYS: int = int(os.getenv("AUTH_SESSION_DAYS", "14"))
+    AUTH_COOKIE_SAMESITE: str = os.getenv("AUTH_COOKIE_SAMESITE", "lax").strip().lower()
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    AI_FEATURES_ENABLED: bool = os.getenv("AI_FEATURES_ENABLED", "true").lower() in ("true", "1")
+    AI_SUMMARY_TTL_SEC: int = int(os.getenv("AI_SUMMARY_TTL_SEC", "21600"))
+    LOW_ODD_THRESHOLD: float = float(os.getenv("LOW_ODD_THRESHOLD", "1.45"))
+    HIGH_RISK_MIN_ODD: float = float(os.getenv("HIGH_RISK_MIN_ODD", "1.95"))
 
     @property
     def is_production(self) -> bool:

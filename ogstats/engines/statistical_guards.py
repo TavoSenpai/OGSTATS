@@ -128,3 +128,114 @@ def compute_zscore_regression(
     else:
         damp = 1.0
     return round(z, 3), round(damp, 4)
+
+
+def blend_recent_vs_baseline(
+    recent_val: float,
+    baseline_val: float,
+    sample_n: int,
+    z_score: float = 0.0,
+) -> float:
+    """Blends recent form with baseline expectation using a sample-bounded weight w_recent in [0.15, 0.35]."""
+    n = int(sample_n or 0)
+    base = float(baseline_val)
+    if n <= 0:
+        return round(base, 4)
+    # Ramp smoothly from 0.15 (n=1) up to 0.35 (n>=10)
+    raw_w = 0.15 + 0.20 * min(1.0, max(0.0, (n - 1) / 9.0))
+    # Dampen recent weight when Z-score flags extreme short-run streak
+    if abs(float(z_score)) >= 1.6:
+        damp_mult = max(0.55, 1.0 - min(0.45, (abs(float(z_score)) - 1.6) * 0.25))
+        w_recent = max(0.15, min(0.35, raw_w * damp_mult))
+    else:
+        w_recent = max(0.15, min(0.35, raw_w))
+    return round(w_recent * float(recent_val) + (1.0 - w_recent) * base, 4)
+
+
+def classify_match_script(
+    xg_h: float,
+    xg_a: float,
+    elo_diff: float,
+    corners_h: float,
+    corners_a: float,
+    rigor_index: float = 1.0,
+) -> Tuple[str, float]:
+    """Classifies match script into an explicit tactical regime with confidence in [0.55, 0.95]."""
+    xg_h_f, xg_a_f = float(xg_h), float(xg_a)
+    xg_diff = xg_h_f - xg_a_f
+    xg_tot = xg_h_f + xg_a_f
+    corners_diff = float(corners_h) - float(corners_a)
+    corners_tot = float(corners_h) + float(corners_a)
+    elo_d = float(elo_diff)
+
+    if xg_diff >= 0.90 or (xg_diff >= 0.60 and (elo_d >= 75.0 or corners_diff >= 1.6)):
+        conf = min(0.95, 0.64 + 0.18 * min(1.0, xg_diff / 1.5) + 0.08 * min(1.0, max(0.0, elo_d) / 200.0))
+        return "dominio_local", round(conf, 3)
+    if xg_diff <= -0.90 or (xg_diff <= -0.60 and (elo_d <= -75.0 or corners_diff <= -1.6)):
+        conf = min(0.95, 0.64 + 0.18 * min(1.0, (-xg_diff) / 1.5) + 0.08 * min(1.0, max(0.0, -elo_d) / 200.0))
+        return "dominio_visitante", round(conf, 3)
+    if (xg_tot >= 3.10 and min(xg_h_f, xg_a_f) >= 1.00) or (xg_tot >= 3.25 and corners_tot >= 10.2):
+        conf = min(0.92, 0.62 + 0.20 * min(1.0, (xg_tot - 2.9) / 1.4))
+        return "partido_abierto", round(conf, 3)
+    if xg_tot <= 2.20 or (xg_tot <= 2.40 and abs(xg_diff) <= 0.55):
+        rigor_boost = 0.04 if float(rigor_index) >= 1.08 else 0.0
+        conf = min(0.90, 0.60 + 0.20 * min(1.0, (2.5 - xg_tot) / 1.0) + rigor_boost)
+        return "duelo_cerrado", round(conf, 3)
+    return "equilibrado", 0.58
+
+
+def compute_script_alignment_adjustment(
+    script: str,
+    pick_id: str,
+    category: str,
+    rigor_index: float = 1.0,
+) -> float:
+    """Rewards (+2.0 to +3.5) script-aligned picks and penalizes incoherent selections."""
+    pid = str(pick_id or "")
+    if script == "dominio_local":
+        if pid in ("outcome_home", "outcome_1x", "outcome_dnb_home", "ht_outcome_home", "ht_outcome_1x"):
+            return 3.0
+        if category == "Córners" and "_over_" in pid:
+            return 2.5
+        if pid in ("goals_o15", "goals_o25"):
+            return 2.0
+        if pid in ("outcome_away", "outcome_x2", "outcome_dnb_away"):
+            return -4.5
+    elif script == "dominio_visitante":
+        if pid in ("outcome_away", "outcome_x2", "outcome_dnb_away", "ht_outcome_away", "ht_outcome_x2"):
+            return 3.0
+        if category == "Córners" and "_over_" in pid:
+            return 2.5
+        if pid in ("goals_o15", "goals_o25"):
+            return 2.0
+        if pid in ("outcome_home", "outcome_1x", "outcome_dnb_home"):
+            return -4.5
+    elif script == "partido_abierto":
+        if pid in ("goals_o25", "goals_o35", "goals_btts_yes"):
+            return 3.5
+        if category == "Córners" and "_over_" in pid:
+            return 2.5
+        if pid in ("goals_u25", "goals_u35", "goals_btts_no"):
+            return -4.5
+    elif script == "duelo_cerrado":
+        if pid in ("goals_u25", "goals_u35", "goals_btts_no"):
+            return 3.0
+        if category == "Córners" and "_under_" in pid:
+            return 2.0
+        if category == "Tarjetas" and "_over_" in pid and float(rigor_index) >= 1.05:
+            return 2.0
+        if pid in ("goals_o35", "goals_btts_yes"):
+            return -4.0
+        if pid in ("corners_over_10.5", "corners_over_11.5"):
+            return -4.0
+    return 0.0
+
+
+def are_picks_script_incoherent(pick_a_id: str, pick_b_id: str) -> bool:
+    """Detects cross-market incoherences such as Under 2.5 Goals paired with Over 10.5+ Corners."""
+    a, b = str(pick_a_id or ""), str(pick_b_id or "")
+    low_goals = {"goals_u25", "goals_u35"}
+    high_corners = {"corners_over_10.5", "corners_over_11.5"}
+    if (a in low_goals and b in high_corners) or (b in low_goals and a in high_corners):
+        return True
+    return False

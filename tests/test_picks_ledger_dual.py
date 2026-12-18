@@ -355,3 +355,139 @@ def test_e2_e4_e5_segment_health_player_eb_and_user_tracker(tmp_path):
     assert summary["summary"]["roi_pct"] == 100.0
     assert summary["summary"]["avg_clv_pct"] is not None and summary["summary"]["avg_clv_pct"] > 0
     assert ledger.delete_user_bet(bet_id) is True
+
+
+def test_f17_segment_health_insufficient_sample_and_shadow_filter(tmp_path):
+    ledger = PicksLedger(db_path=tmp_path / "f17_health.db")
+    ledger.record_match_picks(
+        "football",
+        "PL",
+        2001,
+        "Arsenal",
+        "Chelsea",
+        "2026-12-13T15:00:00Z",
+        [
+            {
+                "id": "pub_1",
+                "category": "Resultado",
+                "market": "1X2",
+                "selection": "Victoria Arsenal",
+                "probability": 0.72,
+                "fair_odd": 1.39,
+                "published": True,
+            },
+            {
+                "id": "sh_1",
+                "category": "Córners",
+                "market": "Córners",
+                "selection": "Más de 9.5 Córners",
+                "probability": 0.61,
+                "fair_odd": 1.64,
+                "published": False,
+            },
+        ],
+    )
+    for row in ledger.due_pending():
+        ledger.set_result(row["id"], "won", "ok")
+
+    rep_pub = ledger.build_report("football", published_only=True)
+    assert rep_pub["summary"]["total"] == 1
+    assert rep_pub["summary"]["shadow_count"] == 1
+
+    rep_all = ledger.build_report("football", published_only=False)
+    assert rep_all["summary"]["total"] == 2
+    # n < 30 must be marked INSUFFICIENT_SAMPLE, never ACTIVE
+    assert len(rep_pub["segment_health"]) >= 1
+    for seg in rep_pub["segment_health"]:
+        assert seg["n"] < 30
+        assert seg["status"] == "INSUFFICIENT_SAMPLE"
+
+
+def test_f21c_user_bets_schema_and_auto_settlement(tmp_path):
+    import asyncio
+    import sqlite3
+    from ogstats.infrastructure.repositories.picks_ledger import PicksLedger
+    from ogstats.services.picks_settlement_service import PicksSettlementService
+
+    db_file = tmp_path / "tracker.db"
+    ledger = PicksLedger(db_path=db_file)
+    cols = {r[1] for r in sqlite3.connect(db_file).execute("PRAGMA table_info(user_bets)").fetchall()}
+    assert {"pick_key", "spec", "result_note"}.issubset(cols)
+
+    # 1) Pre-settled pick in `picks` table is reused with zero ESPN calls
+    ledger.record_match_picks(
+        "football",
+        "PL",
+        5001,
+        "Arsenal",
+        "Chelsea",
+        "2025-01-01T12:00:00Z",
+        [
+            {
+                "id": "outcome_home",
+                "category": "Resultado",
+                "market": "1X2",
+                "selection": "Victoria Arsenal",
+                "probability": 0.72,
+                "fair_odd": 1.39,
+                "published": True,
+            }
+        ],
+    )
+    for row in ledger.due_pending():
+        ledger.set_result(row["id"], "won", "Final 2-0", closing_market_odds=1.35)
+
+    bet_id = ledger.add_user_bet(
+        {
+            "sport": "football",
+            "league": "PL",
+            "match_id": 5001,
+            "home_team": "Arsenal",
+            "away_team": "Chelsea",
+            "match_date": "2025-01-01T12:00:00Z",
+            "category": "Resultado",
+            "market": "1X2",
+            "selection": "Victoria Arsenal",
+            "user_odd": 1.50,
+            "stake_units": 2.0,
+        }
+    )
+    assert bet_id > 0
+    assert len(ledger.due_pending_user_bets()) == 1
+
+    svc = PicksSettlementService(ledger)
+    counts = asyncio.run(svc.settle_due_user_bets())
+    assert counts["checked"] == 1
+    assert counts["won"] == 1
+
+    summary = ledger.get_user_tracker_summary()
+    assert summary["summary"]["won"] == 1
+    assert summary["summary"]["pending"] == 0
+    assert summary["bets"][0]["result_note"] == "Final 2-0"
+    assert summary["bets"][0]["profit_units"] == 1.0
+
+    # 2) Fallback resolver handles legacy football and NBA selections without pick_key/spec
+    key_fb, _ = svc._resolve_user_bet_pick_spec(
+        {
+            "sport": "football",
+            "home_team": "PSG",
+            "away_team": "Lyon",
+            "category": "Goles",
+            "market": "Total de Goles",
+            "selection": "Más de 2.5 Goles",
+        }
+    )
+    assert key_fb == "goals_o25"
+
+    key_nba, spec_nba = svc._resolve_user_bet_pick_spec(
+        {
+            "sport": "nba",
+            "home_team": "Lakers",
+            "away_team": "Celtics",
+            "category": "Total",
+            "market": "Total",
+            "selection": "Más de 224.5 Puntos",
+        }
+    )
+    assert key_nba == "nba_total"
+    assert '"side": "over"' in (spec_nba or "")

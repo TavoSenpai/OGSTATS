@@ -1010,6 +1010,387 @@ def test_live_inplay_pick_filtering_and_overview_exclusion():
     assert all(p["match_id"] != 88002 for p in ov_res["top_picks"])
 
 
+def test_f23_risk_tier_and_low_odd_value_alternatives():
+    import json
+    from ogstats.core.config import settings
+    from ogstats.engines import PicksRecommendationEngine
+    from ogstats.engines.nba_engine import NBAEngine
+    from ogstats.services.picks_settlement_service import PicksSettlementService
+
+    low_odd_thr = float(settings.LOW_ODD_THRESHOLD)
+    high_risk_thr = float(settings.HIGH_RISK_MIN_ODD)
+
+    # 1. Football low-odd picks expose coherent value_alternative with pick_key & category
+    pe = PicksRecommendationEngine()
+    pred = {
+        "expected_goals": {"home": 2.35, "away": 0.65, "total": 3.00},
+        "probabilities_1x2": {"home_win": 0.78, "draw": 0.14, "away_win": 0.08},
+        "goals_markets": {
+            "over_1_5": 0.84,
+            "over_2_5": 0.60,
+            "under_2_5": 0.40,
+            "over_3_5": 0.36,
+            "under_3_5": 0.64,
+            "btts_yes": 0.44,
+            "btts_no": 0.56,
+        },
+        "first_half": {
+            "expected_goals": {"home": 1.05, "away": 0.25, "total": 1.30},
+            "probabilities_1x2": {"home_win": 0.62, "draw": 0.26, "away_win": 0.12, "double_chance_1x": 0.88, "double_chance_x2": 0.38},
+            "goals_markets": {"over_0_5": 0.78, "over_1_5": 0.44, "under_1_5": 0.56},
+        },
+    }
+    fb_picks = pe.generate_match_picks(
+        "Arsenal FC", "Burnley FC", "ARS", "BUR", 1910.0, 1580.0,
+        pred,
+        {"expected": {"home": 7.0, "away": 3.0, "total": 10.0}, "total_lines": [{"line": 9.5, "over_prob": 0.62, "under_prob": 0.38}]},
+        {"expected_cards": {"total_cards": 4.0}, "referee": {"name": "Por confirmar"}, "card_lines": [{"line": 3.5, "over_prob": 0.60, "under_prob": 0.40}]},
+        {"top_shots_on_target": [], "top_goalscorers": []},
+        {"has_history": False, "matches_count": 0},
+        {"probability_shifts_pp": {"home_win_pp": 0.0, "away_win_pp": 0.0}, "xg_deltas": {"xg_home_delta": 0.0, "xg_away_delta": 0.0}},
+    )
+    assert fb_picks
+    for pk in fb_picks:
+        assert pk.get("risk_tier") in ("conservador", "equilibrado", "alto")
+        if float(pk["fair_odd"]) >= high_risk_thr:
+            assert pk["risk_tier"] == "alto"
+        if float(pk["fair_odd"]) < low_odd_thr and pk.get("value_alternative"):
+            va = pk["value_alternative"]
+            assert va.get("pick_key")
+            assert va.get("category")
+            assert float(va["fair_odd"]) >= low_odd_thr
+
+    # 2. Football settlement supports promoted/alternative keys cleanly
+    svc = PicksSettlementService(ledger=None)  # type: ignore[arg-type]
+    summary_win = {
+        "header": {"competitions": [{
+            "status": {"type": {"name": "STATUS_FINAL", "state": "post"}},
+            "competitors": [{"id": "1", "homeAway": "home", "score": "3"}, {"id": "2", "homeAway": "away", "score": "1"}],
+        }]},
+        "boxscore": {"teams": []},
+    }
+    assert svc._grade_football({"pick_key": "outcome_home"}, summary_win)[0] == "won"
+    assert svc._grade_football({"pick_key": "goals_o25"}, summary_win)[0] == "won"
+
+    # 3. NBA low-odd ML favorite generates settleable nba_spread_alt value_alternative (home & away)
+    nba = NBAEngine()
+    for h_team, a_team, expect_side in [
+        (
+            {"name": "Boston Celtics", "short": "BOS", "off": 124.0, "allowed": 104.0, "home_win_pct": 0.88, "l10_win_pct": 0.90},
+            {"name": "Washington Wizards", "short": "WAS", "off": 105.0, "allowed": 121.0, "road_win_pct": 0.18, "l10_win_pct": 0.20},
+            "home",
+        ),
+        (
+            {"name": "Washington Wizards", "short": "WAS", "off": 105.0, "allowed": 121.0, "home_win_pct": 0.20, "l10_win_pct": 0.20},
+            {"name": "Boston Celtics", "short": "BOS", "off": 124.0, "allowed": 104.0, "road_win_pct": 0.82, "l10_win_pct": 0.90},
+            "away",
+        ),
+    ]:
+        res = nba.analyze_game(h_team, a_team, league_avg=114.0)
+        ml_pick = next(p for p in res["picks"] if p["id"] == "nba_ml")
+        assert ml_pick["risk_tier"] in ("conservador", "equilibrado", "alto")
+        assert float(ml_pick["fair_odd"]) < low_odd_thr
+        va = ml_pick.get("value_alternative")
+        assert va is not None
+        assert va["pick_key"] == "nba_spread_alt"
+        assert va["category"] == "Hándicap"
+        assert va["spec"]["kind"] == "spread"
+        assert va["spec"]["side"] == expect_side
+        assert float(va["fair_odd"]) >= low_odd_thr
+
+        # Verify _grade_nba grades the exact synthesized spec accurately
+        line_val = float(va["spec"]["line"])
+        if expect_side == "home":
+            # Home wins by more than |line_val| -> won
+            h_sc, a_sc = 120, int(120 + line_val - 2)
+        else:
+            # Away wins by more than line_val -> won
+            h_sc, a_sc = 100, int(100 + line_val + 2)
+        nba_final = {
+            "header": {"competitions": [{
+                "status": {"type": {"name": "STATUS_FINAL", "state": "post"}},
+                "competitors": [
+                    {"homeAway": "home", "score": str(h_sc)},
+                    {"homeAway": "away", "score": str(a_sc)},
+                ],
+            }]},
+        }
+        status, _ = svc._grade_nba({"spec": json.dumps(va["spec"])}, nba_final)
+        assert status == "won"
+
+
+def test_f24_high_risk_generation_derivation_and_diversify():
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+    from ogstats.core.config import get_current_local_date, settings
+    from ogstats.engines import PicksRecommendationEngine
+    from ogstats.engines.nba_engine import NBAEngine
+    from ogstats.services.overview_service import OverviewService
+    from ogstats.services.picks_settlement_service import PicksSettlementService
+
+    high_risk_thr = float(settings.HIGH_RISK_MIN_ODD)
+
+    # 1. Football engine attaches a coherent non-contradictory high-risk slot when none in top 3
+    pe = PicksRecommendationEngine()
+    pred = {
+        "expected_goals": {"home": 2.00, "away": 0.90, "total": 2.90},
+        "probabilities_1x2": {"home_win": 0.64, "draw": 0.21, "away_win": 0.15},
+        "goals_markets": {
+            "over_1_5": 0.80,
+            "over_2_5": 0.57,
+            "under_2_5": 0.43,
+            "over_3_5": 0.44,
+            "under_3_5": 0.56,
+            "btts_yes": 0.49,
+            "btts_no": 0.51,
+        },
+        "first_half": {
+            "expected_goals": {"home": 0.90, "away": 0.35, "total": 1.25},
+            "probabilities_1x2": {"home_win": 0.50, "draw": 0.32, "away_win": 0.18, "double_chance_1x": 0.82, "double_chance_x2": 0.50},
+            "goals_markets": {"over_0_5": 0.74, "over_1_5": 0.40, "under_1_5": 0.60},
+        },
+    }
+    fb_picks = pe.generate_match_picks(
+        "Liverpool FC", "Everton FC", "LIV", "EVE", 1890.0, 1690.0,
+        pred,
+        {
+            "expected": {"home": 6.6, "away": 4.0, "total": 10.6},
+            "total_lines": [
+                {"line": 8.5, "over_prob": 0.72, "under_prob": 0.28},
+                {"line": 9.5, "over_prob": 0.61, "under_prob": 0.39},
+                {"line": 10.5, "over_prob": 0.48, "under_prob": 0.52},
+            ],
+        },
+        {
+            "expected_cards": {"total_cards": 4.8},
+            "referee": {"name": "M. Oliver", "rigor_index": 1.05},
+            "card_lines": [
+                {"line": 3.5, "over_prob": 0.70, "under_prob": 0.30},
+                {"line": 4.5, "over_prob": 0.54, "under_prob": 0.46},
+                {"line": 5.5, "over_prob": 0.43, "under_prob": 0.57},
+            ],
+        },
+        {"top_shots_on_target": [], "top_goalscorers": []},
+        {"has_history": False, "matches_count": 0},
+        {"probability_shifts_pp": {"home_win_pp": 0.0, "away_win_pp": 0.0}, "xg_deltas": {"xg_home_delta": 0.0, "xg_away_delta": 0.0}},
+    )
+    hr_fb = [p for p in fb_picks if p.get("risk_tier") == "alto"]
+    assert hr_fb, "Expected at least one coherent high-risk pick from football engine"
+    assert float(hr_fb[0]["fair_odd"]) >= high_risk_thr
+    assert float(hr_fb[0]["probability"]) >= 0.40
+    assert hr_fb[0]["category"] in ("Resultado", "Goles", "Córners", "Tarjetas")
+
+    # 2. NBA engine generates a settleable high-risk spread/total pick
+    nba = NBAEngine()
+    svc = PicksSettlementService(ledger=None)  # type: ignore[arg-type]
+    nba_res = nba.analyze_game(
+        {"name": "Boston Celtics", "short": "BOS", "off": 120.0, "allowed": 108.0, "home_win_pct": 0.78, "l10_win_pct": 0.80},
+        {"name": "Miami Heat", "short": "MIA", "off": 110.0, "allowed": 112.0, "road_win_pct": 0.45, "l10_win_pct": 0.50},
+        league_avg=114.0,
+    )
+    hr_nba = [p for p in nba_res["picks"] if p.get("risk_tier") == "alto"]
+    assert hr_nba, "Expected NBA high-risk pick"
+    assert hr_nba[0]["id"] in ("nba_spread_hr", "nba_total_hr", "nba_spread", "nba_total", "nba_ml")
+    assert float(hr_nba[0]["fair_odd"]) >= high_risk_thr
+    assert float(hr_nba[0]["probability"]) >= 0.42
+    # Confirm spec grades cleanly
+    status, _ = svc._grade_nba(
+        {"spec": json.dumps(hr_nba[0]["spec"])},
+        {
+            "header": {"competitions": [{
+                "status": {"type": {"name": "STATUS_FINAL", "state": "post"}},
+                "competitors": [
+                    {"homeAway": "home", "score": "122"},
+                    {"homeAway": "away", "score": "100"},
+                ],
+            }]},
+        },
+    )
+    assert status in ("won", "lost")
+
+    # 3. OverviewService preserves direct high-risk picks AND derives fallback from value_alternative
+    today_iso = get_current_local_date().isoformat()
+    mock_analysis = MagicMock()
+    mock_analysis.gateway = MagicMock()
+    mock_analysis.gateway.get_fixtures = AsyncMock(return_value=([], False, "mock"))
+    mock_analysis.get_league_predictions = AsyncMock(
+        return_value={
+            "matches": [
+                {
+                    "id": 99001,
+                    "league_code": "PL",
+                    "league_name": "Premier League",
+                    "home_team": "Arsenal FC",
+                    "away_team": "Chelsea FC",
+                    "date": f"{today_iso}T18:00:00Z",
+                    "local_date": today_iso,
+                    "local_time": "18:00",
+                    "time_valid": True,
+                    "status_state": "pre",
+                    "elo_ratings": {"home": 1860, "away": 1720},
+                    "h2h": {"has_history": False},
+                    "recommended_picks": [
+                        {
+                            "id": "outcome_1x",
+                            "category": "Resultado",
+                            "market_label": "Doble Oportunidad",
+                            "selection": "ARS o Empate (1X)",
+                            "probability": 0.78,
+                            "probability_pct": "78.0%",
+                            "fair_odd": 1.28,
+                            "confluence_score": 82.0,
+                            "confidence_label": "Alta",
+                            "rationale": "Solidez local.",
+                            "risk_tier": "conservador",
+                            "is_official": True,
+                            "value_alternative": {
+                                "pick_key": "goals_o35",
+                                "category": "Goles",
+                                "selection": "Más de 3.5 Goles",
+                                "market_label": "Total de Goles",
+                                "probability": 0.48,
+                                "probability_pct": "48.0%",
+                                "fair_odd": 2.08,
+                                "american_odd": 108,
+                                "rationale": "Alternativa de mayor cuota.",
+                            },
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+    mock_nba = MagicMock()
+    mock_nba.get_games = AsyncMock(return_value={"games": [], "live_games_count": 0})
+    ov = OverviewService(mock_analysis, mock_nba)
+    # Seed fixture so PL is considered active today
+    from ogstats.domain.entities import MatchFixture, RefereeProfile
+    mock_analysis.gateway.get_fixtures = AsyncMock(
+        side_effect=lambda code, **kw: (
+            [MatchFixture(id=99001, league_code="PL", utc_date=f"{today_iso}T18:00:00Z", local_date=today_iso, status_state="pre", referee=RefereeProfile(name="Ref"), home_team="Arsenal FC", away_team="Chelsea FC")],
+            False,
+            "mock",
+        ) if code == "PL" else ([], False, "mock")
+    )
+    ov_res = asyncio.run(ov.get_welcome_overview(tz="UTC"))
+    derived_hr = [p for p in ov_res["top_picks"] if p.get("risk_tier") == "alto"]
+    assert derived_hr, "OverviewService should derive high-risk pick from value_alternative when none direct"
+    assert derived_hr[0]["pick_key"] == "goals_o35"
+    assert float(derived_hr[0]["fair_odd"]) >= 1.80
+
+    # 4. Also verify direct NBA high-risk pick passes _collect_nba_picks & _diversify
+    mock_nba.get_games = AsyncMock(
+        return_value={
+            "games": [
+                {
+                    "id": 99501,
+                    "date": f"{today_iso}T23:00:00Z",
+                    "local_date": today_iso,
+                    "local_time": "17:00",
+                    "time_valid": True,
+                    "state": "pre",
+                    "home": {"name": "Boston Celtics", "short": "BOS", "record": "20-5"},
+                    "away": {"name": "Miami Heat", "short": "MIA", "record": "12-13"},
+                    "ratings": {"home_off": 120.0, "away_off": 110.0},
+                    "analysis": nba_res,
+                }
+            ],
+            "live_games_count": 0,
+        }
+    )
+    ov_nba = OverviewService(mock_analysis, mock_nba)
+    ov_nba_res = asyncio.run(ov_nba.get_welcome_overview(tz="UTC"))
+    nba_hr_curated = [p for p in ov_nba_res["top_picks"] if p["sport"] == "nba" and p.get("risk_tier") == "alto"]
+    assert nba_hr_curated, "OverviewService should include direct NBA high-risk pick (Hándicap/Total)"
+
+
+def test_f25_p3_match_script_blend_and_coherence():
+    from ogstats.domain.entities import MatchFixture, RefereeProfile
+    from ogstats.engines import PicksRecommendationEngine
+    from ogstats.engines.statistical_guards import (
+        are_picks_script_incoherent,
+        blend_recent_vs_baseline,
+        classify_match_script,
+        compute_script_alignment_adjustment,
+    )
+    from ogstats.services.match_analysis_service import MatchAnalysisService
+
+    # 1. Sample-bounded blend_recent_vs_baseline
+    assert blend_recent_vs_baseline(3.0, 1.5, 0) == 1.5
+    b_small = blend_recent_vs_baseline(3.0, 1.5, 1)  # w=0.15 -> 1.725
+    b_large = blend_recent_vs_baseline(3.0, 1.5, 10)  # w=0.35 -> 2.025
+    assert 1.5 < b_small < b_large < 3.0
+    # Extreme Z-score dampens recent pull compared to normal Z-score
+    b_damped = blend_recent_vs_baseline(3.0, 1.5, 10, z_score=2.5)
+    assert 1.5 < b_damped < b_large
+
+    # 2. Match script classification across tactical regimes
+    s_dom_h, c_dom_h = classify_match_script(2.3, 0.7, 160, 6.8, 3.6, 1.0)
+    assert s_dom_h == "dominio_local" and 0.55 <= c_dom_h <= 0.95
+    s_dom_a, _ = classify_match_script(0.7, 2.2, -140, 3.5, 6.4, 1.0)
+    assert s_dom_a == "dominio_visitante"
+    s_open, _ = classify_match_script(1.9, 1.5, 20, 6.0, 5.2, 1.0)
+    assert s_open == "partido_abierto"
+    s_closed, _ = classify_match_script(1.1, 0.9, 15, 4.2, 3.8, 1.15)
+    assert s_closed == "duelo_cerrado"
+    s_eq, _ = classify_match_script(1.5, 1.2, 30, 5.0, 4.5, 1.0)
+    assert s_eq == "equilibrado"
+
+    # 3. Script alignment bonuses/penalties & cross-market incoherence guard
+    assert compute_script_alignment_adjustment("partido_abierto", "goals_o25", "Goles") >= 2.0
+    assert compute_script_alignment_adjustment("partido_abierto", "goals_u25", "Goles") < 0
+    assert compute_script_alignment_adjustment("duelo_cerrado", "corners_over_10.5", "Córners") < 0
+    assert are_picks_script_incoherent("goals_u25", "corners_over_10.5") is True
+    assert are_picks_script_incoherent("goals_o25", "corners_over_10.5") is False
+
+    # 4. generate_match_picks attaches match_script and avoids incoherent goals_u25 + corners_over_10.5
+    pe = PicksRecommendationEngine()
+    pred_closed = {
+        "expected_goals": {"home": 1.15, "away": 0.90, "total": 2.05},
+        "probabilities_1x2": {"home_win": 0.44, "draw": 0.30, "away_win": 0.26},
+        "goals_markets": {"over_1_5": 0.62, "over_2_5": 0.35, "under_2_5": 0.65, "over_3_5": 0.16, "under_3_5": 0.84, "btts_yes": 0.39, "btts_no": 0.61},
+        "first_half": {
+            "expected_goals": {"home": 0.50, "away": 0.40, "total": 0.90},
+            "probabilities_1x2": {"home_win": 0.36, "draw": 0.42, "away_win": 0.22, "double_chance_1x": 0.78, "double_chance_x2": 0.64},
+            "goals_markets": {"over_0_5": 0.59, "over_1_5": 0.22, "under_1_5": 0.78},
+        },
+    }
+    picks = pe.generate_match_picks(
+        "Getafe CF", "Atletico Madrid", "GET", "ATM", 1640.0, 1660.0,
+        pred_closed,
+        {
+            "expected": {"home": 5.5, "away": 5.0, "total": 10.5},
+            "total_lines": [
+                {"line": 9.5, "over_prob": 0.56, "under_prob": 0.44},
+                {"line": 10.5, "over_prob": 0.48, "under_prob": 0.52},
+            ],
+        },
+        {"expected_cards": {"total_cards": 5.1}, "referee": {"name": "J. Gil", "rigor_index": 1.15}, "card_lines": [{"line": 4.5, "over_prob": 0.62, "under_prob": 0.38}]},
+        {"top_shots_on_target": [], "top_goalscorers": []},
+        {"has_history": False, "matches_count": 0},
+        {"probability_shifts_pp": {"home_win_pp": 0.0, "away_win_pp": 0.0}, "xg_deltas": {"xg_home_delta": 0.0, "xg_away_delta": 0.0}},
+    )
+    assert picks
+    assert all(p.get("match_script") == "duelo_cerrado" for p in picks)
+    pick_ids = {p["id"] for p in picks}
+    assert not ("goals_u25" in pick_ids and "corners_over_10.5" in pick_ids)
+
+    # 5. MatchAnalysisService exposes optional match_script & script_confidence
+    svc = MatchAnalysisService()
+    fx = MatchFixture(
+        id=99801,
+        league_code="PL",
+        utc_date="2026-12-20T15:00:00Z",
+        referee=RefereeProfile(name="Ref"),
+        home_team="Arsenal FC",
+        away_team="Chelsea FC",
+    )
+    rep = svc.build_full_match_report(fixture=fx)
+    assert rep.get("match_script") in ("dominio_local", "dominio_visitante", "partido_abierto", "duelo_cerrado", "equilibrado")
+    assert 0.55 <= float(rep.get("script_confidence") or 0.0) <= 0.95
+
+
 if __name__ == "__main__":
     test_elo_engine()
     test_goals_poisson_dixon_coles()

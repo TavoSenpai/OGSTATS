@@ -43,7 +43,7 @@ export function HorizontalChipBar({
             className={cn(
               "inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-[color,background-color,border-color,transform] duration-150 select-none active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 md:min-h-9",
               isSelected
-                ? "border-primary/65 bg-primary/14 text-primary"
+                ? "border-foreground/30 bg-foreground/10 text-foreground"
                 : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-secondary hover:text-foreground"
             )}
           >
@@ -53,7 +53,7 @@ export function HorizontalChipBar({
                 className={cn(
                   "rounded-md px-1.5 py-0.5 font-mono text-[11px] leading-none font-semibold tabular-nums",
                   isSelected
-                    ? "bg-primary/20 text-primary"
+                    ? "bg-foreground/15 text-foreground"
                     : "bg-secondary text-muted-foreground"
                 )}
               >
